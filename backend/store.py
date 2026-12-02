@@ -1,0 +1,432 @@
+"""Local asset index and atomic, revisioned non-destructive project documents."""
+
+import copy
+import json
+import math
+import os
+import re
+import sqlite3
+import threading
+import uuid
+from pathlib import Path
+
+from fastapi import HTTPException
+
+RATE = 48000
+ROOT = Path(
+    os.environ.get("STUDIO_HOME")
+    or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AI Audio Studio"
+).resolve()
+for folder in ("projects", "assets", "cache", "exports", "models"):
+    (ROOT / folder).mkdir(parents=True, exist_ok=True)
+LOCK = threading.RLock()
+TRACKS = [
+    ("dialogue", "对白", "#64bcdb"),
+    ("ambience", "环境音", "#77c4a1"),
+    ("foley", "拟音", "#e2b879"),
+    ("sfx", "特效", "#ce94c6"),
+    ("bgm", "BGM", "#9a9ee7"),
+]
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def dumps(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def db():
+    conn = sqlite3.connect(ROOT / "library.sqlite", timeout=15)
+    conn.execute(
+        "create table if not exists assets(id text primary key, data text not null)"
+    )
+    return conn
+
+
+def assets():
+    with db() as conn:
+        return [
+            json.loads(row[0])
+            for row in conn.execute("select data from assets order by rowid desc")
+        ]
+
+
+def put_asset(item):
+    with db() as conn:
+        conn.execute(
+            "insert or replace into assets values(?,?)", (item["id"], dumps(item))
+        )
+    return item
+
+
+def asset(key):
+    with db() as conn:
+        row = conn.execute("select data from assets where id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("素材未登记")
+    return json.loads(row[0])
+
+
+def relative(path, base):
+    try:
+        return Path(os.path.relpath(path, base)).as_posix()
+    except ValueError:  # Windows cross-volume references
+        return Path(path).as_posix()
+
+
+def docpath(pid):
+    if (
+        not isinstance(pid, str)
+        or len(pid) != 32
+        or any(c not in "0123456789abcdef" for c in pid)
+    ):
+        raise ValueError("工程编号无效")
+    return ROOT / "projects" / pid / "timeline.json"
+
+
+def write(doc):
+    path = docpath(doc["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(dumps(doc))
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)
+
+
+def new(name):
+    name = str(name).strip()
+    if not 1 <= len(name) <= 100:
+        raise ValueError("工程名须为 1–100 字")
+    doc = dict(
+        schema=2,
+        id=uid(),
+        name=name,
+        sampleRate=RATE,
+        revision=0,
+        tracks=[
+            dict(id=k, role=k, name=n, color=c, muted=False, solo=False, gain=0, pan=0)
+            for k, n, c in TRACKS
+        ],
+        clips=[],
+        assets={},
+        _undo=[],
+        _redo=[],
+        lastEdit="新建工程",
+    )
+    with LOCK:
+        write(doc)
+    return public(doc)
+
+
+ROLES = {k: (n, color) for k, n, color in TRACKS}
+ROLES["audio"] = ("音频", "#9ba3ec")
+
+
+def upgrade(doc):
+    if doc.get("schema") == 2:
+        return doc
+    if doc.get("schema") != 1:
+        raise ValueError("不支持的工程格式")
+    for state in [doc, *doc.get("_undo", []), *doc.get("_redo", [])]:
+        for track in state["tracks"]:
+            track["role"] = track["id"] if track["id"] in ROLES else "audio"
+            if track["id"] == "video" and track["name"] == "视频":
+                track["name"] = "容器原声"
+    doc["schema"] = 2
+    return doc
+
+
+def read(pid):
+    path = docpath(pid)
+    with LOCK:
+        if not path.exists():
+            raise HTTPException(404, "工程不存在")
+        return upgrade(json.loads(path.read_text("utf-8")))
+
+
+def public(doc):
+    return {
+        **{k: v for k, v in doc.items() if not k.startswith("_")},
+        "canUndo": bool(doc.get("_undo")),
+        "canRedo": bool(doc.get("_redo")),
+    }
+
+
+def snap(doc):
+    return {k: doc[k] for k in ("name", "tracks", "clips", "assets")}
+
+
+def bounded(value, lo, hi):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (float, int))
+        or not math.isfinite(value)
+        or not lo <= value <= hi
+    ):
+        raise ValueError(f"数值超出范围 {lo:g} … {hi:g}")
+    return value
+
+
+def sample(value):
+    bounded(value, 0, RATE * 86400 * 30)
+    if int(value) != value:
+        raise ValueError("时间必须使用整数采样")
+    return int(value)
+
+
+def item(rows, ident):
+    for row in rows:
+        if row["id"] == ident:
+            return row
+    raise ValueError("轨道或片段已不存在")
+
+
+def modify(doc, op):
+    if not isinstance(op, dict):
+        raise ValueError("操作必须是 JSON 对象")
+    kind = op.get("type")
+    if kind == "clips.move":
+        ids = op.get("ids")
+        delta = op.get("delta")
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, str) for i in ids)
+            or len(set(ids)) != len(ids)
+            or type(delta) is not int
+        ):
+            raise ValueError("整组移动需要不同的片段 ID 和整数采样差")
+        group = [item(doc["clips"], ident) for ident in ids]
+        if len({c["track"] for c in group}) != 1:
+            raise ValueError("请在同一音轨上选择片段")
+        for c in group:
+            sample(c["start"] + delta)
+        for c in group:
+            c["start"] += delta
+        return
+    if kind == "track.add":
+        role = op.get("role", "audio")
+        if role not in ROLES:
+            raise ValueError("音轨用途无效")
+        default, color = ROLES[role]
+        name = op.get("name", default)
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+            raise ValueError("音轨名须为 1–100 字")
+        ident = op.get("id") or uid()
+        if (
+            not isinstance(ident, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", ident)
+            or any(t["id"] == ident for t in doc["tracks"])
+        ):
+            raise ValueError("音轨 ID 无效或已存在")
+        doc["tracks"].append(
+            dict(
+                id=ident,
+                name=name.strip(),
+                role=role,
+                color=color,
+                muted=False,
+                solo=False,
+                gain=0,
+                pan=0,
+            )
+        )
+        return
+    if kind in ("track.delete", "track.move"):
+        t = item(doc["tracks"], op["id"])
+        if kind == "track.delete":
+            doc["clips"] = [c for c in doc["clips"] if c["track"] != t["id"]]
+            doc["tracks"].remove(t)
+        else:
+            index = op["index"]
+            if type(index) is not int or not 0 <= index < len(doc["tracks"]):
+                raise ValueError("轨道排序位置无效")
+            doc["tracks"].remove(t)
+            doc["tracks"].insert(index, t)
+        return
+    if kind == "rename":
+        name = str(op.get("name", "")).strip()[:100]
+        if not name:
+            raise ValueError("请输入工程名")
+        doc["name"] = name
+        return
+    if kind == "add":
+        track = item(doc["tracks"], op["track"])
+        a = asset(op["asset"])
+        path = ROOT / a["path"]
+        a["path"] = relative(path, docpath(doc["id"]).parent)
+        doc["assets"][a["id"]] = a
+        c = dict(
+            id=uid(),
+            asset=a["id"],
+            track=track["id"],
+            name=a["name"],
+            start=sample(op.get("start", 0)),
+            sourceIn=0,
+            sourceOut=a["samples"],
+            gain=0,
+            pan=0,
+            fadeIn=0,
+            fadeOut=0,
+            denoise=False,
+            normalize=False,
+            duck=False,
+        )
+        adjustable = {
+            "sourceIn",
+            "sourceOut",
+            "name",
+            "gain",
+            "pan",
+            "fadeIn",
+            "fadeOut",
+            "denoise",
+            "normalize",
+            "duck",
+        }
+        if op.keys() - adjustable - {"type", "asset", "track", "start"}:
+            raise ValueError("添加片段包含未知参数")
+        for k in adjustable:
+            if k in op:
+                c[k] = op[k]
+        doc["clips"].append(c)
+        validate_clip(doc, c)
+        return
+    if kind == "track":
+        t = item(doc["tracks"], op["id"])
+        keys = {"gain", "pan", "muted", "solo", "name"}
+        target = t
+    elif kind in ("clip", "delete", "split"):
+        c = item(doc["clips"], op["id"])
+        if kind == "delete":
+            doc["clips"].remove(c)
+            return
+        if kind == "split":
+            cut = sample(op["at"]) - c["start"]
+            length = c["sourceOut"] - c["sourceIn"]
+            if not 0 < cut < length:
+                raise ValueError("请将播放头置于片段内部")
+            # Preserve original envelope across a split, including cuts inside fades.
+            right = {
+                **c,
+                "id": uid(),
+                "start": op["at"],
+                "sourceIn": c["sourceIn"] + cut,
+            }
+            env = c.get("envelope") or [
+                c["sourceIn"],
+                c["sourceOut"],
+                c["fadeIn"],
+                c["fadeOut"],
+            ]
+            right["envelope"] = list(env)
+            c["envelope"] = list(env)
+            c["sourceOut"] = right["sourceIn"]
+            doc["clips"].append(right)
+            return
+        keys = {
+            "gain",
+            "pan",
+            "name",
+            "start",
+            "sourceIn",
+            "sourceOut",
+            "fadeIn",
+            "fadeOut",
+            "track",
+            "denoise",
+            "duck",
+            "normalize",
+        }
+        target = c
+    else:
+        raise ValueError("未知编辑操作")
+    changes = op.get("set")
+    if not isinstance(changes, dict) or not changes or changes.keys() - keys:
+        raise ValueError("不支持的属性")
+    for k, v in changes.items():
+        if (
+            k in ("denoise", "duck", "normalize", "muted", "solo")
+            and type(v) is not bool
+        ):
+            raise ValueError("开关值无效")
+        if k == "gain":
+            bounded(v, -96, 24)
+        if k == "pan":
+            bounded(v, -1, 1)
+        if k == "name" and (not isinstance(v, str) or not v.strip() or len(v) > 200):
+            raise ValueError("片段名称无效")
+    target.update(changes)
+    if kind == "clip":
+        if changes.keys() & {"sourceIn", "sourceOut", "fadeIn", "fadeOut"}:
+            target.pop("envelope", None)
+        validate_clip(doc, target)
+
+
+def validate_clip(doc, c):
+    a = doc["assets"][c["asset"]]
+    bounded(c["gain"], -96, 24)
+    bounded(c["pan"], -1, 1)
+    for k in ("duck", "denoise", "normalize"):
+        if type(c[k]) is not bool:
+            raise ValueError("音频处理开关值无效")
+    for k in ("start", "sourceIn", "sourceOut", "fadeIn", "fadeOut"):
+        sample(c[k])
+    if not 0 <= c["sourceIn"] < c["sourceOut"] <= a["samples"]:
+        raise ValueError("源入点或源出点超出素材")
+    if not isinstance(c["name"], str) or len(c["name"]) > 200:
+        raise ValueError("片段名过长")
+    if (
+        not c.get("envelope")
+        and max(c["fadeIn"], c["fadeOut"]) > c["sourceOut"] - c["sourceIn"]
+    ):
+        raise ValueError("淡化超过片段长度")
+    track = item(doc["tracks"], c["track"])
+    if c["duck"] and track["role"] != "bgm":
+        raise ValueError("自动闪避适用于 BGM 轨")
+
+
+def end(c):
+    return c["start"] + c["sourceOut"] - c["sourceIn"]
+
+
+def duration(doc):
+    return max((end(c) for c in doc["clips"]), default=0)
+
+
+def check(doc, revision):
+    if type(revision) is not int or doc["revision"] != revision:
+        raise HTTPException(
+            409,
+            f"版本冲突，当前为 r{doc['revision']}。已保留最新修改，请检查后重新操作。",
+            headers={"X-Studio-Revision": str(doc["revision"])},
+        )
+
+
+def commit(pid, revision, ops, actor):
+    with LOCK:
+        doc = read(pid)
+        check(doc, revision)
+        if not isinstance(ops, list) or not 1 <= len(ops) <= 1000:
+            raise ValueError("编辑操作为空或过多")
+        before = copy.deepcopy(snap(doc))
+        if len(ops) == 1 and ops[0].get("type") in ("undo", "redo"):
+            undo = ops[0]["type"] == "undo"
+            source, dest = ("_undo", "_redo") if undo else ("_redo", "_undo")
+            if not doc[source]:
+                raise ValueError("没有可恢复的编辑")
+            doc[dest].append(before)
+            doc.update(doc[source].pop())
+        else:
+            for op in ops:
+                modify(doc, op)
+            doc["_undo"] = (doc["_undo"] + [before])[-40:]
+            doc["_redo"] = []
+        doc["revision"] += 1
+        doc["lastEdit"] = actor
+        write(doc)
+        return public(doc)

@@ -1,0 +1,37 @@
+# 依赖、模型与素材许可
+
+核对日期为 2026-12-02。机器可读清单记录从本次安装中读到的每个直接依赖版本、许可证、仓库、上游 peer 范围和 FFmpeg configure 参数。前端完整依赖树由 package-lock.json 锁定，Python 的直接与传递依赖由 requirements.txt 锁定。可重新执行 `.venv\Scripts\python.exe scripts\dependency_audit.py` 生成清单。[直接依赖清单](dependencies.json)
+
+## 编辑器与浏览器依赖
+
+选择 npm 的 `latest` 稳定线和上游 `main` 文档。browser **16.0.1** 依赖 core **12.6.2**、engine **13.6.1**，要求 React / React DOM ^18.2.0 或 ^19.0.0、styled-components ^6、dnd-kit ^0.5。可选的 Tone peer 为 ^15.0.0，playout peer 为 ^12.5.5。锁定 playout **12.5.5**、Tone **15.1.22**、media-element-playout **12.3.3**。playout 的 engine peer 为 >=7。未启用的 WAM、录音、批注属于上游可选 peer。npm ls 已检查已安装的 peer 树。[稳定分支](https://github.com/naomiaro/waveform-playlist/tree/main) · [稳定版波形文档](https://naomiaro.com/waveform-playlist/examples/waveform-data/)
+
+主时间轴使用稳定版 @waveform-playlist/browser 的 loadWaveformData 读取 BBC peaks，并使用 ui-components 14.0.1 的原生 Channel 在每个可见片段的裁剪框内绘图。core 提供峰值数组类型。Web Audio 用同一时钟调度服务端按实际时间轴混合的短音频块。Tone 和 Waveform Playlist 均为 MIT，waveform-data.js 为 **LGPL-3.0**，保留其上游来源与许可证。Lucide React 包元数据为 ISC，其中源自 Feather 的图标同时附 MIT 声明。[waveform-data.js](https://github.com/bbc/waveform-data.js) · [Lucide 许可](https://lucide.dev/license) · [Tone.js](https://github.com/Tonejs/Tone.js)
+
+## 后端与外部程序
+
+| 组件 | 锁定版本 | 许可证 |
+| --- | --- | --- |
+| FastAPI | 0.165.0 | MIT |
+| Uvicorn | 0.55.0 | BSD-3-Clause |
+| HTTPX | 0.29.0 | BSD-3-Clause |
+| python-multipart | 0.0.34 | Apache-2.0 |
+| NumPy | 2.5.5 | 以 wheel 的组合表达式及其随附第三方声明为准 |
+| Pedalboard | 0.9.26 | GPL-3.0 |
+| OpenTimelineIO | 0.18.1 | Apache-2.0 |
+| faster-whisper | 1.2.1 | MIT |
+| python-dotenv | 1.2.4 | BSD-3-Clause |
+
+本机 FFmpeg / ffprobe 为 Gyan 9.0.1 full build，`ffmpeg -version` 包含 `--enable-gpl --enable-version3 --enable-libx264`，`ffmpeg -L` 报告 GPL v3 或更高。这个结论对应本机构建。工作台通过 PATH 调用工具。Pedalboard 作为 Python 依赖安装，用于实际增益处理。OpenTimelineIO 用于序列化和读回工程，SQLite 来自 CPython 标准库。发布其他机器安装包时，应连同所分发的 GPL/LGPL 组件和构建方式核对其各自的再分发条件。[FFmpeg](https://ffmpeg.org/legal.html) · [Pedalboard](https://github.com/spotify/pedalboard/blob/master/LICENSE) · [OpenTimelineIO](https://github.com/AcademySoftwareFoundation/OpenTimelineIO) · [SQLite](https://sqlite.org/copyright.html)
+
+## 本机语音模型
+
+选中片段的人声识别使用 Systran/faster-whisper-tiny（MIT）。CTranslate2 在 CPU 上以 int8 运行，faster-whisper 同捆的 Silero VAD v6 用于检测语音，Silero VAD 上游为 MIT。单独的下载清单锁定 Whisper 权重、配置和分词文件的上游提交、SHA-256 与下载地址。它们保存在本机数据目录的 models/whisper-tiny 中。[语音模型锁文件](../scripts/models.json) · [Whisper 模型卡](https://huggingface.co/Systran/faster-whisper-tiny) · [Silero VAD](https://github.com/snakers4/silero-vad)
+
+## 素材
+
+- `backend/demo.py` 生成的五种合成音是本项目原创声音素材，供用户按 CC0 1.0 使用。可从公式重新生成。[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- 本地文件可在导入时填作者、来源页、许可证和许可链接。未填写时标为“用户提供，权利待确认”。验收录音及既有混合分轨仅作本机只读引用。分轨内部的第三方构成应随原工程“素材来源.csv”另行核对。
+- Freesound 的搜索与预览需要 API Token 或 OAuth，原文件下载使用用户提供的 OAuth2 Bearer。素材本身遵循每条结果的许可证，API 使用还受服务条款约束。[Freesound API](https://freesound.org/docs/api/resources_apiv2.html) · [API 使用条件](https://freesound.org/help/developers/)
+- Openverse 提供索引与源站链接。当索引指向 Freesound CDN 预览时，工作台明确记为“预览”。验收时搜索 rain，取得 InspectorJ 的 *Rain, Moderate, C.wav* 的 MP3 预览，来源页标注 CC BY 4.0。下载文件只在本机素材目录。[来源页](https://freesound.org/people/InspectorJ/sounds/401275/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Openverse API](https://docs.openverse.org/api/)
+- 导出版权 CSV 按成片实际使用的素材去重，列出作者、提供方、来源页、许可证、采用版本和文件引用。对用户拥有或另行得到授权的文件，应以其原始授权记录为准。

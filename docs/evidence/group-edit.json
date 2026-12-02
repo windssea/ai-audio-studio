@@ -1,0 +1,53 @@
+{
+  "id": "13076cb5c9324c89ae1f0948d7efe318",
+  "initial": [
+    48000,
+    158400,
+    240000,
+    432000
+  ],
+  "moved": [
+    72000,
+    158400,
+    264000,
+    456000
+  ],
+  "deltaSamples": 24000,
+  "clamped": [
+    0,
+    158400,
+    192000,
+    384000
+  ],
+  "untouchedIndex": 1,
+  "selectedIndices": [
+    0,
+    2,
+    3
+  ],
+  "ops": [
+    {
+      "type": "clips.move",
+      "ids": [
+        "58f4a8bdde69491f8198ee54d4e64f8f",
+        "68dbf611ebd941a3b6ba7a38f7c4b1de",
+        "de40e658f0db464ba95b9429a152f249"
+      ],
+      "delta": 24000
+    }
+  ],
+  "revisionAfterUndoRedo": 4,
+  "stale": {
+    "ok": false,
+    "status": 409,
+    "message": "版本冲突，当前为 r6。已保留最新修改，请检查后重新操作。",
+    "currentRevision": 6
+  },
+  "restoredId": "6e800a27cf7b44f281675d174e29a40d",
+  "restoredStarts": [
+    72000,
+    158400,
+    264000,
+    456000
+  ]
+}

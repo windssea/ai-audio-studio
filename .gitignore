@@ -1,0 +1,12 @@
+.venv/
+node_modules/
+dist/
+__pycache__/
+.env
+.env.*
+settings.env
+.studio/
+*.log
+test-results/
+playwright-report/
+.ruff_cache/

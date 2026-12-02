@@ -1,0 +1,244 @@
+{
+  "direct": [
+    {
+      "name": "@dnd-kit/react",
+      "version": "0.5.3",
+      "license": "MIT",
+      "source": "https://github.com/clauderic/dnd-kit",
+      "scope": "dependencies"
+    },
+    {
+      "name": "@waveform-playlist/browser",
+      "version": "16.0.1",
+      "license": "MIT",
+      "source": "https://github.com/naomiaro/waveform-playlist.git",
+      "scope": "dependencies",
+      "peers": {
+        "@dnd-kit/abstract": "^0.5.0",
+        "@dnd-kit/dom": "^0.5.0",
+        "@dnd-kit/react": "^0.5.0",
+        "react": "^18.2.0 || ^19.0.0",
+        "react-dom": "^18.2.0 || ^19.0.0",
+        "styled-components": "^6.0.0",
+        "tone": "^15.0.0",
+        "@dawcore/wam": "^0.0.4",
+        "@waveform-playlist/media-element-playout": "^12.3.3",
+        "@waveform-playlist/playout": "^12.5.5",
+        "@waveform-playlist/recording": "^13.0.6",
+        "@waveform-playlist/annotations": "^13.0.1"
+      },
+      "optionalPeers": [
+        "@dawcore/wam",
+        "@waveform-playlist/annotations",
+        "@waveform-playlist/media-element-playout",
+        "@waveform-playlist/playout",
+        "@waveform-playlist/recording",
+        "tone"
+      ]
+    },
+    {
+      "name": "@waveform-playlist/core",
+      "version": "12.6.2",
+      "license": "MIT",
+      "source": "https://github.com/naomiaro/waveform-playlist.git",
+      "scope": "dependencies",
+      "peers": {},
+      "optionalPeers": []
+    },
+    {
+      "name": "@waveform-playlist/media-element-playout",
+      "version": "12.3.3",
+      "license": "MIT",
+      "source": "https://github.com/naomiaro/waveform-playlist.git",
+      "scope": "dependencies",
+      "peers": {},
+      "optionalPeers": []
+    },
+    {
+      "name": "@waveform-playlist/playout",
+      "version": "12.5.5",
+      "license": "MIT",
+      "source": "https://github.com/naomiaro/waveform-playlist.git",
+      "scope": "dependencies",
+      "peers": {
+        "@waveform-playlist/engine": ">=7.0.0",
+        "tone": "^15.0.0"
+      },
+      "optionalPeers": [
+        "@waveform-playlist/engine"
+      ]
+    },
+    {
+      "name": "@waveform-playlist/ui-components",
+      "version": "14.0.1",
+      "license": "MIT",
+      "source": "https://github.com/naomiaro/waveform-playlist.git",
+      "scope": "dependencies",
+      "peers": {
+        "@dnd-kit/dom": "^0.5.0",
+        "@dnd-kit/react": "^0.5.0",
+        "react": ">=17.0.0",
+        "react-dom": ">=17.0.0",
+        "styled-components": ">=5.0.0"
+      },
+      "optionalPeers": [
+        "@dnd-kit/dom",
+        "@dnd-kit/react"
+      ]
+    },
+    {
+      "name": "lucide-react",
+      "version": "0.468.0",
+      "license": "ISC",
+      "source": "https://github.com/lucide-icons/lucide.git",
+      "scope": "dependencies"
+    },
+    {
+      "name": "react",
+      "version": "19.3.1",
+      "license": "MIT",
+      "source": "https://github.com/react/react.git",
+      "scope": "dependencies"
+    },
+    {
+      "name": "react-dom",
+      "version": "19.3.1",
+      "license": "MIT",
+      "source": "https://github.com/react/react.git",
+      "scope": "dependencies"
+    },
+    {
+      "name": "styled-components",
+      "version": "6.7.0",
+      "license": "MIT",
+      "source": "git+https://github.com/styled-components/styled-components.git",
+      "scope": "dependencies"
+    },
+    {
+      "name": "tone",
+      "version": "15.1.22",
+      "license": "MIT",
+      "source": "https://github.com/Tonejs/Tone.js.git",
+      "scope": "dependencies",
+      "peers": {},
+      "optionalPeers": []
+    },
+    {
+      "name": "waveform-data",
+      "version": "4.5.2",
+      "license": "LGPL-3.0",
+      "source": "git://github.com/bbc/waveform-data.js.git",
+      "scope": "dependencies"
+    },
+    {
+      "name": "@playwright/test",
+      "version": "1.65.2",
+      "license": "Apache-2.0",
+      "source": "git+https://github.com/microsoft/playwright.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "@types/react",
+      "version": "19.3.3",
+      "license": "MIT",
+      "source": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "@types/react-dom",
+      "version": "19.3.0",
+      "license": "MIT",
+      "source": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "version": "5.2.0",
+      "license": "MIT",
+      "source": "git+https://github.com/vitejs/vite-plugin-react.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "typescript",
+      "version": "5.9.3",
+      "license": "Apache-2.0",
+      "source": "https://github.com/microsoft/TypeScript.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "vite",
+      "version": "7.3.8",
+      "license": "MIT",
+      "source": "git+https://github.com/vitejs/vite.git",
+      "scope": "devDependencies"
+    },
+    {
+      "name": "fastapi",
+      "version": "0.165.0",
+      "license": "MIT",
+      "source": "https://github.com/fastapi/fastapi",
+      "scope": "backend"
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.55.0",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/Kludex/uvicorn",
+      "scope": "backend"
+    },
+    {
+      "name": "httpx",
+      "version": "0.29.0",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/encode/httpx",
+      "scope": "backend"
+    },
+    {
+      "name": "python-multipart",
+      "version": "0.0.34",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kludex/python-multipart",
+      "scope": "backend"
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "source": "https://github.com/numpy/numpy",
+      "scope": "backend"
+    },
+    {
+      "name": "pedalboard",
+      "version": "0.9.26",
+      "license": "GPL-3.0 (upstream LICENSE)",
+      "source": "https://github.com/spotify/pedalboard",
+      "scope": "backend"
+    },
+    {
+      "name": "opentimelineio",
+      "version": "0.18.1",
+      "license": "Apache 2.0 License",
+      "source": "https://github.com/AcademySoftwareFoundation/OpenTimelineIO",
+      "scope": "backend"
+    },
+    {
+      "name": "faster-whisper",
+      "version": "1.2.1",
+      "license": "MIT",
+      "source": "https://github.com/SYSTRAN/faster-whisper",
+      "scope": "backend"
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/theskumar/python-dotenv",
+      "scope": "backend"
+    }
+  ],
+  "ffmpegBuild": [
+    "ffmpeg version 9.0.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "built with gcc 16.1.0 (Rev2, Built by MSYS2 project)",
+    "configuration: --enable-gpl --enable-version3 --enable-static --disable-w32threads --disable-autodetect --enable-cairo --enable-fontconfig --enable-iconv --enable-gnutls --enable-lcms2 --enable-libxml2 --enable-gmp --enable-bzlib --enable-lzma --enable-libsnappy --enable-zlib --enable-librist --enable-libsrt --enable-libssh --enable-libzmq --enable-avisynth --enable-libbluray --enable-libcaca --enable-libdvdnav --enable-libdvdread --enable-sdl2 --enable-libaribb24 --enable-libaribcaption --enable-libdav1d --enable-libdavs2 --enable-libopenjpeg --enable-libquirc --enable-libuavs3d --enable-libxevd --enable-libzvbi --enable-liboapv --enable-libqrencode --enable-librav1e --enable-libsvtav1 --enable-libvvenc --enable-libwebp --enable-libx264 --enable-libx265 --enable-libxavs2 --enable-libxeve --enable-libxvid --enable-libaom --enable-libjxl --enable-libsvtjpegxs --enable-libvpx --enable-mediafoundation --enable-libass --enable-frei0r --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-liblensfun --enable-libvidstab --enable-libvmaf --enable-libzimg --enable-amf --enable-cuda-llvm --enable-cuvid --enable-dxva2 --enable-d3d11va --enable-d3d12va --enable-ffnvcodec --enable-libvpl --enable-nvdec --enable-nvenc --enable-vaapi --enable-vulkan --enable-libplacebo --enable-opencl --enable-libcdio --enable-openal --enable-libgme --enable-libmodplug --enable-libopenmpt --enable-libopencore-amrwb --enable-libmp3lame --enable-libshine --enable-libtheora --enable-libtwolame --enable-libvo-amrwbenc --enable-libcodec2 --enable-libilbc --enable-libgsm --enable-liblc3 --enable-libopencore-amrnb --enable-libopus --enable-libspeex --enable-libvorbis --enable-ladspa --enable-libbs2b --enable-libflite --enable-libmysofa --enable-librubberband --enable-libsoxr --enable-chromaprint --enable-whisper"
+  ]
+}

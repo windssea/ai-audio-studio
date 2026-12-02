@@ -1,0 +1,17 @@
+# 从外部 Agent 操作 AI Audio Studio
+
+接到制作任务时先读 [README 的初始化、素材导入和交付流程](README.md)，再按任务选择下方 Skill。仓库可以独立克隆。台本和源媒体由制作者在本机提供，实际路径以本次任务为准。使用已有工程时从真实工程 ID 读取当前轨道和片段；新任务可用 [first_edit.py](examples/first_edit.py) 建立可试听的独立草稿。
+
+以对白为主的节目先做台本与录音校对，再编排环境、拟音和配乐。把不确定的台词或剪点记为带时间码的待听审项。报告中分清实际试听、转写推断和数值检测，提供成片、工程版本与已核验的导出文件。[技术方案与制作流程](docs/TECHNICAL_PLAN.md)
+
+在当前 Windows 仓库中运行 `& '.\Start Studio.cmd' -NoBrowser`，然后调用 `.\studio.cmd`。CLI 使用工作台的本机 HTTP 接口。命令输出 JSON，正常返回码为 0，版本冲突返回码为 3。先运行 `.\studio.cmd projects` 选定工程，再运行 `.\studio.cmd read $id` 获取当前 revision、轨道和片段 ID。浏览器的工程管理窗口也显示工程 ID。
+
+以读取的 revision 提交操作。对同时打开的工作台，成功提交会自动保存并通过 WebSocket 通知浏览器。遇到 409 时读取 currentRevision，重新比较人工编辑，再决定是否重提。不要直接覆盖正在使用的 timeline.json。
+
+- [audio-director](.agents/skills/audio-director/SKILL.md) 读取工程与素材，为用户的剧情制定声音编排并原子提交。
+- [audio-editor](.agents/skills/audio-editor/SKILL.md) 裁剪、分割、移动、混音、降噪与识别人声。
+- [sound-search](.agents/skills/sound-search/SKILL.md) 搜索、匹配、试听、下载并核对来源许可。
+- [visual-editor](.agents/skills/visual-editor/SKILL.md) 检查时间轴，管理任意数量的音轨和片段。
+- [audio-render](.agents/skills/audio-render/SKILL.md) 渲染音频、分轨、OTIO 或版权 CSV。
+
+`studio.cmd skills` 列出接口能力。`studio.cmd edit $id --revision $rev --input request.json` 接受 UTF-8 JSON 操作数组。时间轴 JSON 使用每秒 48,000 个整数采样，增益单位 dB。CLI 的 move/split --at 使用秒。完整 Windows 示例及导出格式见 [README](README.md)。

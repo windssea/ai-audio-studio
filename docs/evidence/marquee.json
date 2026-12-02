@@ -1,0 +1,43 @@
+{
+  "id": "4451ec131fae4a4f8d5222463d852126",
+  "trials": [
+    {
+      "indices": [
+        0,
+        1
+      ],
+      "delta": 19200,
+      "revisionBefore": 1,
+      "afterDrag": 2,
+      "afterUndo": 3,
+      "restoredStarts": [
+        48000,
+        144000,
+        288000,
+        1536000,
+        1632000,
+        1728000
+      ]
+    },
+    {
+      "indices": [
+        3,
+        4,
+        5
+      ],
+      "delta": 19200,
+      "revisionBefore": 3,
+      "afterDrag": 4,
+      "afterUndo": 5,
+      "restoredStarts": [
+        48000,
+        144000,
+        288000,
+        1536000,
+        1632000,
+        1728000
+      ]
+    }
+  ],
+  "rulerSelectionRevision": 5
+}
