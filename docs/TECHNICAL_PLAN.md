@@ -19,7 +19,7 @@
 
 ### 外部成果怎样回到工作台
 
-1. **确定 Skill 版本。** 外部剪辑和后期可选用 kajisho5 的配套实现。对照安装版本的 `SKILL.md` 选用参数，记录版本及产物路径。首次克隆本工作台可直接使用五个项目 Skill；三个第三方 Skill 由制作环境另行安装，其中 `free-audio` 上游提供 `npx skills add MichaelBarney/agent-skills@free-audio`。下载后随素材保留清单和署名文件。[ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) · [audio-production-skill](https://github.com/kajisho5/audio-production-skill) · [free-audio](https://github.com/MichaelBarney/agent-skills) · [项目 Skill](../AGENTS.md)
+1. **确定 Skill 版本。** 仓库分发八个项目级 Skill。剪辑与后期使用随仓固定的 kajisho5 配套实现；`audio-production-skill/run.py` 自动定位相邻的 `ffmpeg-skill`。`free-audio` 通过随仓 Node.js 脚本搜索和下载。按本地 `SKILL.md` 选用参数，记录版本和产物路径。通过 `studio.cmd import-asset` 将处理文件登记到素材库，在线音效加 `--free-audio` 带入清单中的来源和许可。[版本、许可证与本仓改动](LICENSES.md#随仓分发的-agent-skill) · [项目 Skill](../AGENTS.md)
 2. **保留识别的时间基准。** WhisperX 分析完整原录音时，先把词的源时间换成 `round(源秒 × 48000)`，仅处理与片段 `[sourceIn, sourceOut)` 相交的区间。成片坐标为 `start + 源采样点 - sourceIn`。例如片段使用源 12–18 秒并放在成片 30 秒，源第 14.25 秒的词对应成片 32.25 秒。识别输入若是截取的小段，先补上这段在源文件中的偏移。缺少对齐时间、多人抢话或说话人存疑的位置留作听审。[WhisperX 对齐与分人说明](https://github.com/m-bain/whisperX)
 3. **检查处理分轨的对齐。** DeepFilterNet 或后期 Skill 输出单独的处理文件，保留全轨处理或截取区间的原始起点。用 ffprobe 核对声道、采样率和时长，并在开头及结尾对比可辨认的辅音或瞬态。发现固定延迟时先量出偏移，再补偿并复核；首尾偏移不一致时检查导出时钟。把处理版注册为新素材，原版和处理版交替独奏，以相近响度听句尾、齿音和房间底声，正式混音只启用选定版本。
 4. **把声效及出处一起登记。** `free-audio` 下载的文件或 Sonniss/CC0 本地素材，通过 `POST /api/assets/path` 传入绝对文件路径及 `attribution` 中的作者、提供方、来源、许可和许可链接。使用返回的素材 `id` 将片段放到实际轨道，再导出 `licenses` 核对所用条目。Sonniss 原声文件的独立分发受其条款限制；交接工程源媒体时按具体素材取得时的许可处理。[工作台导入示例](../README.md) · [Sonniss 许可](https://sonniss.com/gdc-bundle-license/)

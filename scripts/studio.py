@@ -47,12 +47,46 @@ def input_json(file):
     return json.loads(Path(file).read_text("utf-8-sig"))
 
 
+def free_audio_credit(media):
+    manifest = media.parent / ".free-audio-manifest.json"
+    entries = input_json(manifest)
+    if not isinstance(entries, list):
+        raise ValueError(f"Expected a list of downloaded sounds in {manifest}")
+    matches = [
+        entry for entry in entries
+        if isinstance(entry, dict) and entry.get("file") == media.name
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one credit entry for {media.name} in {manifest}")
+    sound = matches[0]
+    if not sound.get("license") or not sound.get("landingUrl"):
+        raise ValueError("The free-audio entry needs a license and a source page")
+    credit = {
+        "provider": sound.get("provider") or "Openverse / free-audio",
+        "creator": sound.get("creator") or "",
+        "license": f"{sound['license']} {sound.get('licenseVersion') or ''}".strip(),
+        "source": sound["landingUrl"],
+        "licenseUrl": sound.get("licenseUrl") or "",
+        "variant": sound.get("variant") or "free-audio 下载文件（清单未标注版本）",
+        "credit": sound.get("attribution") or "",
+    }
+    if sound.get("mediaUrl"):
+        credit["mediaUrl"] = sound["mediaUrl"]
+    return credit
+
+
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url", default="http://127.0.0.1:17861")
     sub = p.add_subparsers(required=True, dest="command")
     for base in ["projects", "skills", "assets"]:
         sub.add_parser(base)
+    register = sub.add_parser("import-asset", help="Register a local audio file by reference")
+    register.add_argument("path", type=Path)
+    register.add_argument(
+        "--free-audio", action="store_true",
+        help="Read credits from the adjacent .free-audio-manifest.json",
+    )
     sub.add_parser("new").add_argument("name")
     read = sub.add_parser("read")
     read.add_argument("project")
@@ -144,8 +178,23 @@ def arguments():
 def execute(args):
     base = args.url.rstrip("/") + "/api"
     cmd = args.command
-    if cmd in ("projects", "skills", "assets"):
+    if cmd == "skills":
+        info = call(base + "/skills")
+        repo = Path(__file__).resolve().parents[1]
+        info["localSkills"] = {
+            skill.parent.name: skill.relative_to(repo).as_posix()
+            for skill in sorted((repo / ".agents" / "skills").glob("*/SKILL.md"))
+            if skill.parent.name not in info["skills"]
+        }
+        return info
+    if cmd in ("projects", "assets"):
         return call(base + "/" + cmd)
+    if cmd == "import-asset":
+        media = args.path.expanduser().resolve(strict=True)
+        body = {"path": str(media)}
+        if args.free_audio:
+            body["attribution"] = free_audio_credit(media)
+        return call(base + "/assets/path", body)
     if cmd == "new":
         return call(base + "/projects", {"name": args.name})
     if cmd == "open":

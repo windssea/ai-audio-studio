@@ -6,7 +6,7 @@
 
 > 克隆 https://github.com/windssea/ai-audio-studio ，按 README 和 AGENTS.md 在本机初始化。台本在〈台本路径〉，原录音和可用分轨在〈素材目录〉，交付到〈输出目录〉。先盘点素材、按台本建立对白粗剪，再处理环境、拟音与配乐。保留自然句尾和呼吸，输出可继续编辑的工程、母带和来源清单；把还需要我听审的地方列出时间码。
 
-仓库提供工具、五个项目级 Skill 和可生成的练习声音。具体节目的台本、录音或现有工程需由运行 Agent 的机器访问；只拿到网址时也可以先完成下面的冷启动与试剪。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
+仓库提供八个 Codex 项目级 Skill 和可生成的练习声音。克隆后在仓库根目录启动 Codex，即可按名称使用 `$ffmpeg-skill`、`$audio-production-skill`、`$free-audio`，以及五个工作台 Skill。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
 
 ## 专业剪辑首选方案
 
@@ -21,7 +21,19 @@
 | 音频降噪 | **DeepFilterNet** | 嘈杂对白先取短段做增强，等音量对照尾音和底声；确认时长与起点对齐后，将增强版登记为新素材。工作台的降噪开关使用 FFmpeg。[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) |
 | 混音 | **FFmpeg + Pedalboard** | 当前工作台已使用两者处理音频；用工程混音试听对白、环境、拟音和配乐的层次，再以同一工程版本导出。 |
 
-表中的第三方 Skill 和外部模型按需在 Agent 的工具环境中安装。首次启动会准备工作台自身的依赖。制作时先核对首选工具是否可用；若用仓库内的实现完成某一步，在交付记录中写明实际用到的工具。下文给出了用项目级 Skill 查找、试听和编排素材的可运行示例。
+三个上游 Skill 的执行脚本、使用说明和许可证均已随仓库交付。FFmpeg 剪辑和后期使用本机 Python、FFmpeg 与 ffprobe；`free-audio` 使用 Node.js，在线搜索和下载需能访问素材源。WhisperX、DeepFilterNet 模型及 Sonniss 声库按具体节目另行准备。[随仓版本与出处](docs/LICENSES.md#随仓分发的-agent-skill)
+
+**直接在 Codex 中下达任务：**
+
+> 用 $ffmpeg-skill 检查原录音；用 $audio-production-skill 给片尾做 150 毫秒淡出并另存；用 $free-audio 找一条 CC0 隔窗雨声。把采用的文件连同署名导入工作台，返回可继续编辑的工程链接。
+
+| Skill | 仓库内的入口 | 从哪里开始 |
+| --- | --- | --- |
+| [ffmpeg-skill](.agents/skills/ffmpeg-skill/SKILL.md) | `.agents/skills/ffmpeg-skill/scripts/` | `py -3.12 .agents/skills/ffmpeg-skill/scripts/probe.py "录音.wav" --json`；精确裁切用同目录 `cut.py`。 |
+| [audio-production-skill](.agents/skills/audio-production-skill/SKILL.md) | `.agents/skills/audio-production-skill/run.py` | `py -3.12 .agents/skills/audio-production-skill/run.py doctor --json` 检查相邻的 FFmpeg Skill；按说明的增益、淡出示例执行后期请求。 |
+| [free-audio](.agents/skills/free-audio/SKILL.md) | `.agents/skills/free-audio/scripts/audio.mjs` | `node .agents/skills/free-audio/scripts/audio.mjs search "rain on window" --sfx --cc0 --limit 6`；试听选中结果后下载。 |
+
+以上从仓库根目录运行。在用 uv 初始化的 Windows 机器上，可把 `py -3.12` 换为 `.\.venv\Scripts\python.exe`。后期工具 v1.6.0 使用 16-bit PCM 中间文件；对母带有 24-bit 要求时，优先用原件和工作台的非破坏性剪点出片。
 
 ## 1. 在新 Windows 机器初始化
 
@@ -87,7 +99,7 @@ ffmpeg -hide_banner -nostats -i (Join-Path $delivery 'mix.wav') -af 'ebur128=pea
 
 **在工作台里找声音**：展开「素材库」，点「找音效」，选「本地」「Openverse」或「Freesound」，输入动作或场景词（如“玻璃 轻触”或 `rain on window`）。在候选卡片上播放试听，核对作者、许可和来源页。对本地结果点「选用素材」，对在线结果选择下载。回到素材库，把选中的声音拖到目标轨道的动作发生处。
 
-**让 Agent 来做**：可以直接说“在第 2 秒放半秒玻璃轻碰声，先找本地素材，核对授权后加到拟音轨”。让它读取仓库内对应的 `SKILL.md`，从仓库根目录用 `studio.cmd skill` 调用。五个 Skill 都随仓库提供。`.\studio.cmd skills` 列出当前服务支持的动作。
+**让 Agent 来做**：可以直接说“在第 2 秒放半秒玻璃轻碰声，先找本地素材，核对授权后加到拟音轨”。工作台启动后，`.\studio.cmd skills` 的 `skills` 列出下表五个接口及其动作，`localSkills` 列出另外三个随仓工具的说明文件。前者通过 `studio.cmd skill` 操作工程，后者在制作机运行。
 
 | Skill | 何时调用 | 动作 |
 | --- | --- | --- |
@@ -146,7 +158,16 @@ $asset | Select-Object id,name,samples,attribution
 
 ### 使用首选的 free-audio 或自己的 Sonniss 音库
 
-要让外部 Agent 使用原方案的 `free-audio`，按上游说明运行 `npx skills add MichaelBarney/agent-skills@free-audio`。让 Agent 读取所安装的 `SKILL.md`，例如给出指令：“搜索隔窗小雨，筛选 CC0，试听后将合适的一条和 credits 保存到本次节目的素材目录。” 将下载文件、上游生成的 `CREDITS.md` 和 manifest 放在一起。将选中的声音通过 `/api/assets/path` 注册，把作者、许可、许可链接与来源页一并传入；返回的 `id` 即可用于时间轴。[free-audio 使用说明](https://github.com/MichaelBarney/agent-skills#free-audio)
+在同一会话按搜索结果选定真实序号，用随仓脚本下载。下面的 `1` 表示已试听选中的第一条，请按实际候选调整。下载目录请选长期保存的节目素材目录。[项目内 free-audio 操作说明](.agents/skills/free-audio/SKILL.md)
+
+```powershell
+$tool = '.agents/skills/free-audio/scripts/audio.mjs'
+$media = 'D:\AudioJobs\第一场\选用素材'
+node $tool search "rain on window" --sfx --cc0 --limit 6
+node $tool get 1 --out $media
+```
+
+下载会写入声音文件、`CREDITS.md` 和 `.free-audio-manifest.json`。用 `.\studio.cmd import-asset "下载文件的实际路径" --free-audio` 登记文件，CLI 从同目录清单的相应条目读入作者、许可版本与链接、来源页。普通裁切或后期输出使用 `.\studio.cmd import-asset "处理分轨.wav"`；两种调用均返回素材 `id`，随后可用 `audio-director arrange` 加到目标轨道。在工程内移动、试听或导出时，保留实际引用的媒体和署名文件。
 
 已有的 Sonniss 或 CC0 音库也可用同一接口逐文件登记。若只导入本期选中的文件，先由 Agent 在本地音库目录按动作词或场景词找候选文件，再在素材库中试听。`sound-search match` 的范围是已登记素材。具体注册与加入音轨的命令见下文「在同一工程继续编排」。Sonniss GDC 合集供媒体制作，其发布方明确禁止将这些声音用于 AI/ML 训练。[Sonniss 授权说明](https://sonniss.com/gameaudiogdc/)
 
@@ -186,6 +207,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 操作 | CLI 或 JSON |
 | --- | --- |
 | 新建和检查 | `new 名称`、`projects`、`read 工程ID`、`assets`、`skills` |
+| 引用本机素材 | `import-asset 文件路径`，来自 free-audio 的文件加 `--free-audio` 从相邻清单读取署名 |
 | 片段移动、分割 | `move 工程ID 片段ID --at 成片秒数 --revision 版本`，或 `split` 同参数 |
 | 整组平移 | edit 数组中使用 `{"type":"clips.move","ids":["片段A","片段B"],"delta":24000}` |
 | 音轨管理 | `track-add 工程ID --role ambience --name 雨声 --revision 版本`；track-rename、track-move（从零计数的 --index）、track-delete 均接收音轨 ID |
@@ -193,7 +215,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |
 | 历史与输出 | `undo/redo 工程ID --revision 版本`；`render 工程ID 格式 --revision 版本 --wait`；`job 任务ID` |
 
-本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行 Skill，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。五个项目级 Skill 可由外部 Codex 发现。[Agent 操作入口](AGENTS.md)
+本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行工作台动作，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。[八个项目级 Skill 的操作入口](AGENTS.md)
 
 ## 存储与导出
 
@@ -206,6 +228,8 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 跨机继续某次制作时，另行交接有权共享的媒体和时间轴副本。例如将原件放在副本旁的 `media/` 中，把**副本**里每个 `assets[id].path` 对应到 `media/文件名`，再执行 `.\studio.cmd open <副本路径>`。核对返回的新工程 ID、轨道数及开头和结尾的试听。只克隆 Git 仓库即可建立新节目；重开某个旧节目还需取得它实际引用的素材。
 
 ## 复现验收
+
+仅验证三个随仓 Skill 时，运行 `py -3.12 -B tests/verify_external_skills.py`。测试使用临时目录内的合成 WAV，检查裁切、后期增益和从清单生成署名；需要 Node.js、FFmpeg 和 ffprobe，可离线运行。
 
 ```powershell
 & '.\Start Studio.cmd' -NoBrowser

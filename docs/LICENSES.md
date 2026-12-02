@@ -2,6 +2,16 @@
 
 核对日期为 2026-12-02。机器可读清单记录从本次安装中读到的每个直接依赖版本、许可证、仓库、上游 peer 范围和 FFmpeg configure 参数。前端完整依赖树由 package-lock.json 锁定，Python 的直接与传递依赖由 requirements.txt 锁定。可重新执行 `.venv\Scripts\python.exe scripts\dependency_audit.py` 生成清单。[直接依赖清单](dependencies.json)
 
+## 随仓分发的 Agent Skill
+
+| 项目目录 | 固定上游 | 包含的代码与本仓适配 |
+| --- | --- | --- |
+| [ffmpeg-skill](../.agents/skills/ffmpeg-skill/SKILL.md) | [v4.39.0 · e710a9a](https://github.com/kajisho5/ffmpeg-skill/tree/e710a9a822c13cba25374fc2529f2322eeab501b) | 随仓保存官方发行包的 Skill 安装内容，包括 Python 工具、契约、模板和参考文档。npm 包 SHA-512 为 `ff6h+RJKjElhVDrz8NmAfynnMn3RaVOiWQQoIcKBffKzlfb3hMvKfoxiWpigSVIuTtfhfHufz6QtW9enC27SXA==`。[MIT 许可](../.agents/skills/ffmpeg-skill/LICENSE) |
+| [audio-production-skill](../.agents/skills/audio-production-skill/SKILL.md) | [v1.6.0 · 4166379](https://github.com/kajisho5/audio-production-skill/tree/41663792a5fc584b489541cbf6d1042475a6f695) | 上游 Python 执行模块，另附本项目的中文 Skill 和 `run.py` 入口，默认选择同仓 FFmpeg 工具。[MIT 许可](../.agents/skills/audio-production-skill/LICENSE) |
+| [free-audio](../.agents/skills/free-audio/SKILL.md) | [fbd97fe · MichaelBarney/agent-skills](https://github.com/MichaelBarney/agent-skills/tree/fbd97fe304c5d5fb785cc5fdfe1446ab1f1afe29/skills/free-audio) | 上游 Node.js 工具，本仓附中文流程、缓存目录选项、下载失败反馈及用于工作台登记的媒体来源记录。下载到的录音按各自清单登记许可。[MIT 许可](../.agents/skills/free-audio/LICENSE) |
+
+升级其中一个工具时核对其许可、版本和实际运行文件，重新验证后期执行器与 FFmpeg Skill 的契约版本，以及 `free-audio` 清单到工作台来源字段的对应关系。
+
 ## 编辑器与浏览器依赖
 
 选择 npm 的 `latest` 稳定线和上游 `main` 文档。browser **16.0.1** 依赖 core **12.6.2**、engine **13.6.1**，要求 React / React DOM ^18.2.0 或 ^19.0.0、styled-components ^6、dnd-kit ^0.5。可选的 Tone peer 为 ^15.0.0，playout peer 为 ^12.5.5。锁定 playout **12.5.5**、Tone **15.1.22**、media-element-playout **12.3.3**。playout 的 engine peer 为 >=7。未启用的 WAM、录音、批注属于上游可选 peer。npm ls 已检查已安装的 peer 树。[稳定分支](https://github.com/naomiaro/waveform-playlist/tree/main) · [稳定版波形文档](https://naomiaro.com/waveform-playlist/examples/waveform-data/)
