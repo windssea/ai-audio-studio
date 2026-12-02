@@ -2,7 +2,29 @@
 
 工作台面向对白主导的有声剧、口播和节目制作。人用时间轴试听、调整和确认剪点，外部 Codex 或其他 Agent 在自己的会话里读台本、选素材、提交剪辑。两者共享同一个工程和版本号。Windows 本机从零启动、载入素材及导出的命令见 [README](../README.md)。
 
-## 架构与选型
+## 制作首选方案
+
+下表保留本项目约定的八项选型。开始制作时，Agent 先查看本机可用的 Skill、模型和音库，再用 `studio.cmd skills` 核对工作台提供的接口。外部工具负责产生剪辑决定、带时码的文字或新的音频文件，工作台负责登记素材、跟踪版本和复现混音。
+
+| 模块 | 首选方案 | 何时使用，以及如何接入当前工程 |
+| --- | --- | --- |
+| AI 调度 | Claude Code / Codex | 在外部会话读台本、录音清单和 `AGENTS.md`，按需调用工具。用 `studio.cmd read` 获取真实工程状态，以当前 revision 提交编排。 |
+| 剪辑 Skill | `ffmpeg-skill` | 用于探测、取音流、裁切和拼接。可用时间轴表达的剪辑，交给仓库内的 `audio-editor` 写成源入点、源出点及成片起点；需要解码转换时，外部 Skill 输出新媒体，再作为素材引用。 |
+| 后期 Skill | `audio-production-skill` | 用于制定和执行人声修整、均衡、压缩及多轨后期。可直接调节的增益和淡化写入时间轴；外部效果链可输出等时长处理分轨，在工作台与原声等响度对听。 |
+| 声效搜索 Skill | `free-audio` | 按剧情中的动作或空间找拟音、环境和配乐。使用外部 Skill 时，同时取回音频、来源和署名记录；仓库内的 `sound-search` 也能匹配本地候选并检索 Openverse/Freesound。[free-audio 上游说明](https://github.com/MichaelBarney/agent-skills) |
+| 本地声效库 | Sonniss + CC0 素材 | 将已取得的声库保存在制作机，按本次需要选取文件导入。Sonniss GDC 合集填写对应批次的 Sonniss 许可；标明 CC0 的素材填写其 CC0 声明与来源，分别保存依据。[Sonniss GDC 合集许可](https://sonniss.com/gdc-bundle-license/) |
+| 人声识别 | WhisperX | 优先用于需要词级对齐或多人说话人标签的任务。外部运行后保留源文件及词句时间戳，按下文换算剪点。仓内 `audio-editor transcribe` 另提供基于本地 faster-whisper 模型的片段识别。[WhisperX](https://github.com/m-bain/whisperX) |
+| 音频降噪 | DeepFilterNet | 对受到噪声干扰的对白先处理短样，再决定是否处理整条人声。外部增强输出新 WAV，检查延迟及尾音，再登记为独立素材。仓内片段的降噪开关使用 FFmpeg 频谱降噪。[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) |
+| 混音 | FFmpeg + Pedalboard | 已接入工作台。FFmpeg 负责解码、重采样、部分处理和编码，Pedalboard 参与增益处理，NumPy 完成声像、淡化、闪避和叠加。用 `audio-render` 固定工程版本导出，再读回母带和分轨。 |
+
+### 外部成果怎样回到工作台
+
+1. **确定 Skill 版本。** 外部剪辑和后期可选用 kajisho5 的配套实现。对照安装版本的 `SKILL.md` 选用参数，记录版本及产物路径。首次克隆本工作台可直接使用五个项目 Skill；三个第三方 Skill 由制作环境另行安装，其中 `free-audio` 上游提供 `npx skills add MichaelBarney/agent-skills@free-audio`。下载后随素材保留清单和署名文件。[ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) · [audio-production-skill](https://github.com/kajisho5/audio-production-skill) · [free-audio](https://github.com/MichaelBarney/agent-skills) · [项目 Skill](../AGENTS.md)
+2. **保留识别的时间基准。** WhisperX 分析完整原录音时，先把词的源时间换成 `round(源秒 × 48000)`，仅处理与片段 `[sourceIn, sourceOut)` 相交的区间。成片坐标为 `start + 源采样点 - sourceIn`。例如片段使用源 12–18 秒并放在成片 30 秒，源第 14.25 秒的词对应成片 32.25 秒。识别输入若是截取的小段，先补上这段在源文件中的偏移。缺少对齐时间、多人抢话或说话人存疑的位置留作听审。[WhisperX 对齐与分人说明](https://github.com/m-bain/whisperX)
+3. **检查处理分轨的对齐。** DeepFilterNet 或后期 Skill 输出单独的处理文件，保留全轨处理或截取区间的原始起点。用 ffprobe 核对声道、采样率和时长，并在开头及结尾对比可辨认的辅音或瞬态。发现固定延迟时先量出偏移，再补偿并复核；首尾偏移不一致时检查导出时钟。把处理版注册为新素材，原版和处理版交替独奏，以相近响度听句尾、齿音和房间底声，正式混音只启用选定版本。
+4. **把声效及出处一起登记。** `free-audio` 下载的文件或 Sonniss/CC0 本地素材，通过 `POST /api/assets/path` 传入绝对文件路径及 `attribution` 中的作者、提供方、来源、许可和许可链接。使用返回的素材 `id` 将片段放到实际轨道，再导出 `licenses` 核对所用条目。Sonniss 原声文件的独立分发受其条款限制；交接工程源媒体时按具体素材取得时的许可处理。[工作台导入示例](../README.md) · [Sonniss 许可](https://sonniss.com/gdc-bundle-license/)
+
+## 当前工作台架构
 
 | 环节 | 当前实现 | 设计依据 |
 | --- | --- | --- |
@@ -15,11 +37,7 @@
 
 界面采用上下布局，上方为可折叠素材库和紧凑播放栏，下方为多轨时间轴。最初方案中的视频预览、MP4 视频导出与内置 AI 聊天已从产品范围中移除。带音轨的视频容器可作为声音来源。对白、环境、拟音、特效、配乐为新建工程的五种默认用途，同类轨道可以重复添加。
 
-### 原方案中的可选工具
-
-最初评估过通用 FFmpeg 剪辑 Skill、多轨后期 Skill 和走 Openverse 的 free-audio。当前实现将这些职责拆为仓库自带的五个 Skill，调用本机 CLI 或 HTTP。素材支持本地搜索、Openverse 索引及 Freesound 接口。已有 Sonniss、Kenney 等音库可按本地文件导入，保留每批素材取得时的授权记录。
-
-WhisperX 的词级对齐和说话人区分、Demucs 的声源分离、DeepFilterNet 的语音增强，以及 Pydub、Audacity 的离线处理属于原方案评估过的扩展。当前默认工作流使用上表中的组件。若制作另行生成增强或分离音轨，应将结果作为新素材导入并与原声对齐试听。
+首选方案之外，原方案还保留了 Demucs（声源分离）、Pydub（脚本处理）、Silero VAD（语音活动检测）和 Audacity（人工波形检查）等工具。制作需要它们时，可按上面的媒体或时码交接方式使用。
 
 ## 工程模型与协同
 

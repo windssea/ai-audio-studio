@@ -8,6 +8,21 @@
 
 仓库提供工具、五个项目级 Skill 和可生成的练习声音。具体节目的台本、录音或现有工程需由运行 Agent 的机器访问；只拿到网址时也可以先完成下面的冷启动与试剪。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
 
+## 专业剪辑首选方案
+
+| 模块 | 首选方案 | 在一次制作中怎么用 |
+| --- | --- | --- |
+| AI 调度 | **Claude Code / Codex** | 在外部会话读台本、分场、选工具。通过本仓 `studio.cmd` 读取工程版本，提交可撤销的剪辑。 |
+| 剪辑 Skill | **ffmpeg-skill** | 调用外部 Skill 检查、裁切、拼接或转换源媒体。保留原件；普通剪点优先记在时间轴，便于人继续微调。[上游项目](https://github.com/kajisho5/ffmpeg-skill) |
+| 后期 Skill | **audio-production-skill** | 结合 ffmpeg-skill 安排对白整平、淡化和多轨处理；将处理后的分轨导回工作台，与原声对照。[上游项目](https://github.com/kajisho5/audio-production-skill) |
+| 声效搜索 Skill | **free-audio** | 从 Openverse 找已授权的声音，下载所选文件，连同署名清单登记到素材库。[上游项目](https://github.com/MichaelBarney/agent-skills) |
+| 本地声效库 | **Sonniss + CC0 素材** | 按场景从已有音库检索。Sonniss 素材按所属包的许可登记；标为 CC0 的文件单独保留其来源与 CC0 依据。[Sonniss 素材与许可](https://sonniss.com/gameaudiogdc/) |
+| 人声识别 | **WhisperX** | 需要词级对齐或说话人区分时，在外部工具环境生成带时间码的转写，再对照原声定位剪点。工作台内的转写入口使用 faster-whisper。[WhisperX](https://github.com/m-bain/whisperX) |
+| 音频降噪 | **DeepFilterNet** | 嘈杂对白先取短段做增强，等音量对照尾音和底声；确认时长与起点对齐后，将增强版登记为新素材。工作台的降噪开关使用 FFmpeg。[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) |
+| 混音 | **FFmpeg + Pedalboard** | 当前工作台已使用两者处理音频；用工程混音试听对白、环境、拟音和配乐的层次，再以同一工程版本导出。 |
+
+表中的第三方 Skill 和外部模型按需在 Agent 的工具环境中安装。首次启动会准备工作台自身的依赖。制作时先核对首选工具是否可用；若用仓库内的实现完成某一步，在交付记录中写明实际用到的工具。下文给出了用项目级 Skill 查找、试听和编排素材的可运行示例。
+
 ## 1. 在新 Windows 机器初始化
 
 已实测 Windows、Node.js 24、Python 3.12 和 FFmpeg。准备 Git、Node/npm、FFmpeg（含 ffprobe），以及 `uv` 或能运行 `py -3.12` 的 Python 启动器。若缺工具，可用 Windows 软件包管理器按需安装 `Git.Git`、`OpenJS.NodeJS.LTS`、`Python.Python.3.12`、`Gyan.FFmpeg`，然后在新终端确认命令可用。
@@ -67,6 +82,73 @@ ffmpeg -hide_banner -nostats -i (Join-Path $delivery 'mix.wav') -af 'ebur128=pea
 ```
 
 所有时间轴字段以 **48,000 采样/秒** 表示。`start` 是成片位置；`sourceIn`、`sourceOut` 是源素材区间，右端点不包含在内。不要把 44.1 kHz 文件的原始帧数直接填进 48 kHz 工程。已混在一起的同步声音只能作为现有分轨整体编辑，若要独立调节重叠声源，需要对应原件。工具如果只做了数值检测，交付记录中应注明尚待试听的位置。五个 Skill 的分工和请求示例见 [AGENTS.md](AGENTS.md)。
+
+## 如何查找素材和调用 Skill
+
+**在工作台里找声音**：展开「素材库」，点「找音效」，选「本地」「Openverse」或「Freesound」，输入动作或场景词（如“玻璃 轻触”或 `rain on window`）。在候选卡片上播放试听，核对作者、许可和来源页。对本地结果点「选用素材」，对在线结果选择下载。回到素材库，把选中的声音拖到目标轨道的动作发生处。
+
+**让 Agent 来做**：可以直接说“在第 2 秒放半秒玻璃轻碰声，先找本地素材，核对授权后加到拟音轨”。让它读取仓库内对应的 `SKILL.md`，从仓库根目录用 `studio.cmd skill` 调用。五个 Skill 都随仓库提供。`.\studio.cmd skills` 列出当前服务支持的动作。
+
+| Skill | 何时调用 | 动作 |
+| --- | --- | --- |
+| [sound-search](.agents/skills/sound-search/SKILL.md) | 找环境音、拟音或配乐，取得试听地址与授权信息 | `match` 匹配本地库，`search` 按来源搜索，`download` 将在线候选登记为本地素材 |
+| [audio-director](.agents/skills/audio-director/SKILL.md) | 读取工程、素材和时长，按场景把声音排上时间轴 | `read`、`arrange` |
+| [audio-editor](.agents/skills/audio-editor/SKILL.md) | 剪、移、调音，或转写一个对白片段 | `edit`、`transcribe` |
+| [visual-editor](.agents/skills/visual-editor/SKILL.md) | 读取当前可视化时间轴，管理轨道和片段，与人工编辑同步 | `read`、`edit` |
+| [audio-render](.agents/skills/audio-render/SKILL.md) | 按指定版本输出混音、分轨、OTIO 或素材来源清单 | `export` |
+
+### 本地示例：找一声玻璃轻碰，放到第 2 秒
+
+下面的 PowerShell 会新建练习工程，使用随工作台生成的 CC0 素材。正式制作时，用 `.\studio.cmd read 工程ID` 读取已有工程，按场景决定源区间和成片位置。
+
+```powershell
+$base = 'http://127.0.0.1:17861'
+$doc = .\studio.cmd --url $base new '选材练习' | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '新建工程失败' }
+$projectId = $doc.id
+function Invoke-StudioSkill($name, [hashtable]$request) {
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)  # Windows PowerShell 中文管道
+    $reply = ($request | ConvertTo-Json -Depth 8 -Compress) | .\studio.cmd --url $base skill $projectId $name --revision $doc.revision --input -
+    if ($LASTEXITCODE -ne 0) { throw ($reply -join ' ') }
+    $reply | ConvertFrom-Json
+}
+
+$hits = Invoke-StudioSkill 'sound-search' @{action='match'; keywords=@('玻璃','轻触'); seconds=0.5}
+$hits | Select-Object name,duration,creator,license,preview
+$pick = $hits | Where-Object { $_.name -eq '玻璃 · 轻触.wav' -and $_.license -eq 'CC0 1.0' } | Select-Object -First 1
+if (-not $pick) { throw '未找到示例素材；请检查本地素材库或更换关键词' }
+([uri]::new([uri]$base, $pick.preview)).AbsoluteUri  # 可在浏览器打开试听
+
+$foley = $doc.tracks | Where-Object role -eq 'foley' | Select-Object -First 1
+$add = @{type='add'; asset=$pick.asset; track=$foley.id; start=96000; sourceIn=0; sourceOut=24000}
+$doc = Invoke-StudioSkill 'audio-director' @{action='arrange'; ops=@($add)}
+$doc.clips | Select-Object name,track,start,sourceIn,sourceOut
+```
+
+`match` 按文件名中的关键词命中数排序，目标秒数用于比较候选时长。示例在 48 kHz 时间轴的 96,000 采样处，放入选中源文件开头的 24,000 采样。
+
+### 在线示例：搜窗外雨声并导入
+
+沿用上例的 PowerShell 会话。先查看候选并打开 `preview` 试听，通过 `source`、`licenseUrl` 核对实际用途是否获准，再选定返回的 `key`。
+
+```powershell
+$rain = Invoke-StudioSkill 'sound-search' @{action='search'; provider='Openverse'; query='rain on window'}
+$rain | Select-Object key,name,creator,license,licenseUrl,source,preview,variant | Format-List
+```
+
+```powershell
+$chosenKey = '<填入上一步选中的实际 key>'
+$asset = Invoke-StudioSkill 'sound-search' @{action='download'; key=$chosenKey; original=$false}
+$asset | Select-Object id,name,samples,attribution
+```
+
+下载成功后，用 `$asset.id` 作为 `add.asset`、选择环境音轨，源出点最多取 `$asset.samples`。本地匹配可直接用 `$pick.asset`；在线搜索返回的 `key` 只用于下载。服务重启后重新搜索即可取得新 key。要查 Freesound，将 `provider` 改为 `Freesound` 并在工作台设置中配置凭证；下载其原件需 OAuth，设置 `original=$true`。交付时运行 `.\studio.cmd --url $base render $projectId licenses --revision $doc.revision --wait`，来源 CSV 按时间轴实际使用的素材生成。
+
+### 使用首选的 free-audio 或自己的 Sonniss 音库
+
+要让外部 Agent 使用原方案的 `free-audio`，按上游说明运行 `npx skills add MichaelBarney/agent-skills@free-audio`。让 Agent 读取所安装的 `SKILL.md`，例如给出指令：“搜索隔窗小雨，筛选 CC0，试听后将合适的一条和 credits 保存到本次节目的素材目录。” 将下载文件、上游生成的 `CREDITS.md` 和 manifest 放在一起。将选中的声音通过 `/api/assets/path` 注册，把作者、许可、许可链接与来源页一并传入；返回的 `id` 即可用于时间轴。[free-audio 使用说明](https://github.com/MichaelBarney/agent-skills#free-audio)
+
+已有的 Sonniss 或 CC0 音库也可用同一接口逐文件登记。若只导入本期选中的文件，先由 Agent 在本地音库目录按动作词或场景词找候选文件，再在素材库中试听。`sound-search match` 的范围是已登记素材。具体注册与加入音轨的命令见下文「在同一工程继续编排」。Sonniss GDC 合集供媒体制作，其发布方明确禁止将这些声音用于 AI/ML 训练。[Sonniss 授权说明](https://sonniss.com/gameaudiogdc/)
 
 ## 剪辑
 
