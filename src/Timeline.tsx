@@ -4,6 +4,7 @@ import {
   useState,
   useRef,
   PointerEvent,
+  MouseEvent,
   CSSProperties,
 } from "react";
 import { useMarquee } from "./useMarquee";
@@ -27,7 +28,18 @@ import {
   Maximize2,
   BoxSelect,
 } from "lucide-react";
-import { Clip, Doc, RATE, Op, end, duration, clock } from "./types";
+import {
+  Clip,
+  Doc,
+  Track,
+  RATE,
+  Op,
+  end,
+  duration,
+  clock,
+  isTrackAudible,
+} from "./types";
+
 const icons: Record<string, typeof Mic> = {
   audio: AudioLines,
   dialogue: Mic,
@@ -41,20 +53,51 @@ const scales = [
   256, 384, 512, 768, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072,
   262144,
 ];
+
 type Props = {
   setRegion: (a: number, b: number) => void;
   manage: (id: string) => void;
   doc: Doc;
   pos: number;
   selected: string;
-  select: (id: string) => void;
+  selectedIds: string[];
+  choose: (ids: string[], lead: string) => void;
   seek: (s: number) => void;
   edit: (ops: Op[], rev?: number) => Promise<void>;
   inspect: () => void;
   insertGap: () => void;
   add: (asset: string, track: string, start: number) => void;
   loop: [number, number] | null;
+  onClipContextMenu: (
+    e: MouseEvent,
+    clip: Clip,
+    clickSample: number,
+    effectiveIds: string[],
+  ) => void;
+  onLaneContextMenu: (
+    e: MouseEvent,
+    track: Track,
+    trackIndex: number,
+    clickSample: number,
+  ) => void;
+  onRulerContextMenu: (
+    e: MouseEvent,
+    clickSample: number,
+    fitAll: () => void,
+  ) => void;
+  onTrackHeaderContextMenu: (
+    e: MouseEvent,
+    track: Track,
+    trackIndex: number,
+  ) => void;
 };
+
+function formatDb(value: number) {
+  if (value === 0) return "0 dB";
+  const rounded = Number(value.toFixed(1));
+  return `${rounded > 0 ? "+" : ""}${rounded} dB`;
+}
+
 function TrackGain({
   gain,
   name,
@@ -81,61 +124,96 @@ function TrackGain({
       setDraft(null);
     }
   };
+  const resetZero = () => {
+    gestureRevision.current = null;
+    setDraft(null);
+    if (gain !== 0) void commit(0, revision);
+  };
+  const shown = draft ?? gain;
   return (
-    <input
-      aria-label={name + " 音量"}
-      type="range"
-      min="-96"
-      max="24"
-      step="1"
-      value={draft ?? gain}
-      title={(draft ?? gain) + " dB"}
-      onPointerDown={begin}
-      onKeyDown={begin}
-      onChange={(e) => setDraft(+e.target.value)}
-      onPointerUp={(e) => void finish(+e.currentTarget.value)}
-      onKeyUp={(e) => void finish(+e.currentTarget.value)}
-      onBlur={(e) => void finish(+e.currentTarget.value)}
-      onPointerCancel={() => {
-        gestureRevision.current = null;
-        setDraft(null);
-      }}
-    />
+    <div className="track-gain-row">
+      <input
+        aria-label={name + " 音量"}
+        type="range"
+        min="-96"
+        max="24"
+        step="1"
+        value={shown}
+        title={`${formatDb(shown)}（双击归零 0 dB）`}
+        onPointerDown={begin}
+        onKeyDown={begin}
+        onChange={(e) => setDraft(+e.target.value)}
+        onPointerUp={(e) => void finish(+e.currentTarget.value)}
+        onKeyUp={(e) => void finish(+e.currentTarget.value)}
+        onBlur={(e) => void finish(+e.currentTarget.value)}
+        onDoubleClick={resetZero}
+        onPointerCancel={() => {
+          gestureRevision.current = null;
+          setDraft(null);
+        }}
+      />
+      <span
+        className={"track-db" + (shown === 0 ? " zero" : "")}
+        title="双击归零 0 dB"
+        onDoubleClick={resetZero}
+      >
+        {formatDb(shown)}
+      </span>
+    </div>
   );
 }
+
 export default function Timeline({
   setRegion,
   manage,
   doc,
   pos,
   selected,
-  select,
+  selectedIds,
+  choose,
   seek,
   edit,
   inspect,
   insertGap,
   add,
   loop,
+  onClipContextMenu,
+  onLaneContextMenu,
+  onRulerContextMenu,
+  onTrackHeaderContextMenu,
 }: Props) {
-  const [scale, S] = useState(768),
-    [offset, O] = useState(0),
-    [snap, G] = useState(true),
-    [width, W] = useState(1000);
-  const [multiple, setMultiple] = useState<string[]>([]);
+  const [scale, S] = useState(768);
+  const [offset, O] = useState(0);
+  const [snap, G] = useState(true);
+  const [width, W] = useState(1000);
+
   const primary = doc.clips.find((c) => c.id === selected);
-  const selectedIds = primary
-    ? multiple.includes(selected)
-      ? multiple.filter((id) =>
-          doc.clips.some((c) => c.id === id && c.track === primary.track),
-        )
-      : [selected]
-    : [];
+  const canSplit =
+    !!primary &&
+    selectedIds.length === 1 &&
+    primary.start < pos &&
+    pos < end(primary);
+
   const [ghost, H] = useState<{
     ids: string[];
     dx: number;
     mode: string;
+    hoverTrack?: string;
+    clientX: number;
+    clientY: number;
+    previewSample: number;
   } | null>(null);
+
+  const [assetDrop, setAssetDrop] = useState<{
+    trackId: string;
+    sample: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
   const box = useRef<HTMLDivElement>(null);
+  const lanesRef = useRef<HTMLDivElement>(null);
+
   type Gesture = {
     id: string;
     ids: string[];
@@ -146,10 +224,7 @@ export default function Timeline({
     scale: number;
   };
   const gesture = useRef<Gesture | null>(null);
-  function choose(ids: string[], lead: string) {
-    setMultiple(ids);
-    select(lead);
-  }
+
   const scrollBox = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(400);
   useEffect(() => {
@@ -161,6 +236,7 @@ export default function Timeline({
     resize();
     return () => observer.disconnect();
   }, []);
+
   // Overlapping clips remain simultaneously editable and audible on separate strips of the same track.
   const layout = useMemo(() => {
     const band = new Map<string, number>(),
@@ -183,28 +259,33 @@ export default function Timeline({
       total: Array.from(rows.values()).reduce((a, b) => a + b, 0),
     };
   }, [doc.tracks, doc.clips]);
+
   const rowHeight = Math.max(
     58,
     Math.floor((height - 24) / Math.max(1, layout.total)),
   );
-  const len = duration(doc),
-    span = width * scale,
-    maxOff = Math.max(0, len + RATE - span);
+  const len = duration(doc);
+  const span = width * scale;
+  const maxOff = Math.max(0, len + RATE - span);
   const off = Math.min(offset, maxOff);
   const marquee = useMarquee(choose, seek, off, scale, len);
+
   const rulerStart = useRef<number | null>(null);
   const [rulerDraft, setRulerDraft] = useState<[number, number] | null>(null);
   const region = rulerDraft ?? loop;
+
+  function sampleFromClientX(clientX: number, rectLeft: number, clampLen = true) {
+    const raw = Math.round(off + (clientX - rectLeft) * scale);
+    return clampLen
+      ? Math.max(0, Math.min(len, raw))
+      : Math.max(0, raw);
+  }
+
   function rulerSample(e: PointerEvent<HTMLDivElement>) {
-    return Math.max(
-      0,
-      Math.min(
-        len,
-        Math.round(
-          off +
-            (e.clientX - e.currentTarget.getBoundingClientRect().left) * scale,
-        ),
-      ),
+    return sampleFromClientX(
+      e.clientX,
+      e.currentTarget.getBoundingClientRect().left,
+      true,
     );
   }
 
@@ -217,15 +298,94 @@ export default function Timeline({
     ob.observe(el);
     return () => ob.disconnect();
   }, []);
+
   useEffect(() => {
     if (pos < off || pos >= off + span)
       O(Math.max(0, pos - Math.round(span * 0.2)));
   }, [pos]);
+
+  function zoom(
+    direction: number,
+    anchorSample?: number,
+    anchorRatio?: number,
+  ) {
+    const idx = scales.indexOf(scale);
+    const nextIdx = Math.max(0, Math.min(scales.length - 1, idx + direction));
+    const next = scales[nextIdx];
+    if (next === scale) return;
+    const nextSpan = width * next;
+    const nextMaxOff = Math.max(0, len + RATE - nextSpan);
+    let nextOff: number;
+    if (anchorSample !== undefined && anchorRatio !== undefined) {
+      nextOff = Math.round(anchorSample - anchorRatio * nextSpan);
+    } else if (pos >= off && pos <= off + span) {
+      // Playhead is visible: zoom around playhead
+      nextOff = Math.round(pos - ((pos - off) / scale) * next);
+    } else {
+      // Playhead is offscreen: zoom around viewport center to prevent jarring jumps
+      const center = off + span / 2;
+      nextOff = Math.round(center - nextSpan / 2);
+    }
+    O(Math.max(0, Math.min(nextMaxOff, nextOff)));
+    S(next);
+  }
+
+  const fitAll = () => {
+    S(scales.find((v) => v * width >= len) ?? scales.at(-1)!);
+    O(0);
+  };
+
+  // Non-passive wheel handler on lanes: Ctrl/Cmd+Wheel zooms around cursor, Shift+Wheel or deltaX pans horizontally
+  const navRef = useRef({ off, span, scale, width, maxOff, zoom });
+  navRef.current = { off, span, scale, width, maxOff, zoom };
+
+  useEffect(() => {
+    const el = lanesRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const cur = navRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const ratio = Math.max(
+          0,
+          Math.min(1, (e.clientX - rect.left) / Math.max(1, cur.width)),
+        );
+        const anchor = cur.off + ratio * cur.span;
+        cur.zoom(e.deltaY > 0 ? 1 : -1, anchor, ratio);
+      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault();
+        const rawDelta =
+          e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)
+            ? e.deltaY
+            : e.deltaX;
+        const nextOff = Math.max(
+          0,
+          Math.min(cur.maxOff, cur.off + Math.round(rawDelta * cur.scale * 1.5)),
+        );
+        O(nextOff);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  useEffect(() => {
+    const clearDrop = () => setAssetDrop(null);
+    window.addEventListener("dragend", clearDrop);
+    window.addEventListener("drop", clearDrop);
+    return () => {
+      window.removeEventListener("dragend", clearDrop);
+      window.removeEventListener("drop", clearDrop);
+    };
+  }, []);
+
   const visible = doc.clips.filter((c) => end(c) > off && c.start < off + span);
   const ticks =
     [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600].find(
       (v) => (v * RATE) / scale >= 67,
     ) ?? 1200;
+
   function snapTime(target: number, moving: string[]) {
     if (!snap) return Math.round(target);
     const grid = Math.round(target / (RATE * 0.1)) * RATE * 0.1;
@@ -244,6 +404,7 @@ export default function Timeline({
       ? Math.round(nearest)
       : Math.round(target);
   }
+
   function down(e: PointerEvent, c: Clip, mode: string) {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -285,6 +446,7 @@ export default function Timeline({
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
+
   function displacement(g: Gesture, c: Clip, x: number) {
     const base = g.mode === "out" ? end(c) : c.start;
     const delta =
@@ -301,11 +463,30 @@ export default function Timeline({
       );
     return Math.max(-g.minStart, delta);
   }
+
   function move(e: PointerEvent, c: Clip) {
     const g = gesture.current;
-    if (g?.id === c.id)
-      H({ ids: g.ids, mode: g.mode, dx: displacement(g, c, e.clientX) });
+    if (g?.id !== c.id) return;
+    const dx = displacement(g, c, e.clientX);
+    const hoverTrack =
+      g.mode === "move" && g.ids.length === 1
+        ? document
+            .elementFromPoint(e.clientX, e.clientY)
+            ?.closest<HTMLElement>("[data-track]")?.dataset.track
+        : undefined;
+    const previewSample =
+      g.mode === "out" ? end(c) + dx : Math.max(0, c.start + dx);
+    H({
+      ids: g.ids,
+      mode: g.mode,
+      dx,
+      hoverTrack,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      previewSample,
+    });
   }
+
   function up(e: PointerEvent, c: Clip) {
     const g = gesture.current;
     if (!g || g.id !== c.id) return;
@@ -330,7 +511,10 @@ export default function Timeline({
         void edit([{ type: "clips.move", ids: g.ids, delta: dx }], g.revision);
       return;
     }
-    const changes =
+    const destTrack = destination
+      ? doc.tracks.find((t) => t.id === destination)
+      : undefined;
+    const changes: Record<string, unknown> =
       g.mode === "in"
         ? { start: c.start + dx, sourceIn: c.sourceIn + dx }
         : g.mode === "out"
@@ -338,37 +522,44 @@ export default function Timeline({
           : {
               start: c.start + dx,
               ...(destination ? { track: destination } : {}),
+              ...(destination && destTrack?.role !== "bgm" && c.duck
+                ? { duck: false }
+                : {}),
             };
     void edit([{ type: "clip", id: c.id, set: changes }], g.revision);
   }
-  function zoom(direction: number) {
-    const next =
-      scales[
-        Math.max(
-          0,
-          Math.min(scales.length - 1, scales.indexOf(scale) + direction),
-        )
-      ];
-    O(Math.max(0, Math.round(pos - ((pos - off) / scale) * next)));
-    S(next);
-  }
+
+  const pxPerSec = RATE / scale;
+  const scaleLabel =
+    pxPerSec >= 1 ? `${Math.round(pxPerSec)} px/s` : `${pxPerSec.toFixed(1)} px/s`;
+
   const tool = (
     label: string,
     Icon: typeof Scissors,
     fn: () => void,
     active = false,
     disabled = false,
+    titleOverride?: string,
   ) => (
     <button
-      title={label}
+      type="button"
+      title={titleOverride ?? label}
       aria-label={label}
       className={"icon " + (active ? "active" : "")}
       disabled={disabled}
       onClick={fn}
     >
-      <Icon size={16} />
+      <Icon size={16} aria-hidden="true" />
     </button>
   );
+
+  const ghostTrackObj = ghost?.hoverTrack
+    ? doc.tracks.find((t) => t.id === ghost.hoverTrack)
+    : undefined;
+  const assetDropTrackObj = assetDrop
+    ? doc.tracks.find((t) => t.id === assetDrop.trackId)
+    : undefined;
+
   return (
     <section
       className="timeline pane"
@@ -380,11 +571,12 @@ export default function Timeline({
           <h2>多轨时间轴</h2>
           <small>{doc.tracks.length} 轨</small>
           <button
+            type="button"
             className="add-track"
             aria-label="添加音轨"
             onClick={() => manage("")}
           >
-            <Plus size={15} />
+            <Plus size={15} aria-hidden="true" />
             音轨
           </button>
         </div>
@@ -395,13 +587,14 @@ export default function Timeline({
           </small>
         )}
         <button
+          type="button"
           className={"marquee-tool " + (marquee.armed ? "active" : "")}
           aria-label="框选"
           aria-pressed={marquee.armed}
           title="框选 · 可从轨道空白或片段上起拖"
           onClick={() => marquee.arm(!marquee.armed)}
         >
-          <BoxSelect size={15} />
+          <BoxSelect size={15} aria-hidden="true" />
           <span>框选</span>
         </button>
         {tool(
@@ -409,17 +602,27 @@ export default function Timeline({
           Scissors,
           () => void edit([{ type: "split", id: selected, at: pos }]),
           false,
-          !selected,
+          !canSplit,
+          canSplit
+            ? "在播放头处分割当前选中片段 (S)"
+            : "请选中单个片段并将播放头置于其内部（或右键片段直接分割）",
         )}
         <button
+          type="button"
           className="gap-tool"
           title="在播放头插入空白，所有音轨同步后移"
           onClick={insertGap}
         >
-          <BetweenHorizontalStart size={15} />
+          <BetweenHorizontalStart size={15} aria-hidden="true" />
           插入空白…
         </button>
-        {tool("片段属性", SlidersHorizontal, inspect, false, !selected)}
+        {tool(
+          "片段属性",
+          SlidersHorizontal,
+          inspect,
+          false,
+          selectedIds.length !== 1,
+        )}
         {tool("吸附", Magnet, () => G(!snap), snap)}
         <i />
         {tool(
@@ -438,13 +641,11 @@ export default function Timeline({
         )}
         <span className="spacer" />
         {tool("缩小", ZoomOut, () => zoom(1))}
-        <span className="scale-tag">{Math.round(RATE / scale)} px/s</span>
+        <span className="scale-tag">{scaleLabel}</span>
         {tool("放大", ZoomIn, () => zoom(-1))}
-        {tool("适配全片", Maximize2, () => {
-          S(scales.find((v) => v * width >= len) ?? scales.at(-1)!);
-          O(0);
-        })}
+        {tool("适配全片", Maximize2, fitAll)}
       </div>
+
       <div className="track-scroll" ref={scrollBox}>
         <div ref={box} className="timeline-body">
           <div className="track-labels">
@@ -453,9 +654,11 @@ export default function Timeline({
             </div>
             {doc.tracks.map((t, i) => {
               const Icon = icons[t.role] ?? AudioLines;
+              const audible = isTrackAudible(t, doc.tracks);
               return (
                 <div
-                  className="track-label"
+                  className={"track-label" + (!audible ? " track-muted" : "")}
+                  data-track-header={t.id}
                   key={t.id}
                   style={
                     {
@@ -463,9 +666,15 @@ export default function Timeline({
                       height: rowHeight * (layout.rows.get(t.id) ?? 1),
                     } as CSSProperties
                   }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onTrackHeaderContextMenu(e, t, i);
+                  }}
                 >
-                  <Icon size={16} />
+                  <Icon size={15} aria-hidden="true" />
                   <button
+                    type="button"
                     className="track-name"
                     title={"设置 " + t.name}
                     aria-label={"设置 " + t.name}
@@ -475,8 +684,11 @@ export default function Timeline({
                     <strong>{t.name}</strong>
                   </button>
                   <button
+                    type="button"
+                    data-role="mute"
                     aria-label={t.name + " 静音"}
-                    title={t.name + " 静音"}
+                    aria-pressed={t.muted}
+                    title={t.name + " 静音 (M)"}
                     className={t.muted ? "sel" : ""}
                     onClick={() =>
                       void edit([
@@ -487,8 +699,11 @@ export default function Timeline({
                     M
                   </button>
                   <button
+                    type="button"
+                    data-role="solo"
                     aria-label={t.name + " 独奏"}
-                    title={t.name + " 独奏"}
+                    aria-pressed={t.solo}
+                    title={t.name + " 独奏 (S)"}
                     className={t.solo ? "sel" : ""}
                     onClick={() =>
                       void edit([
@@ -513,10 +728,21 @@ export default function Timeline({
               );
             })}
           </div>
-          <div className="lanes">
+
+          <div className="lanes" ref={lanesRef}>
             <div
               className="ruler"
-              title="单击定位；拖动选择循环时段"
+              title="单击定位；拖动选择循环时段；右键更多选项"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const at = sampleFromClientX(
+                  e.clientX,
+                  e.currentTarget.getBoundingClientRect().left,
+                  true,
+                );
+                onRulerContextMenu(e, at, fitAll);
+              }}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 rulerStart.current = rulerSample(e);
@@ -557,139 +783,234 @@ export default function Timeline({
                 },
               )}
             </div>
+
             <div className="hits">
-              {doc.tracks.map((t) => (
-                <div
-                  key={t.id}
-                  className={"lane" + (marquee.armed ? " box-cursor" : "")}
-                  data-track={t.id}
-                  style={{ height: rowHeight * (layout.rows.get(t.id) ?? 1) }}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const a = e.dataTransfer.getData("asset");
-                    if (a)
-                      add(
-                        a,
-                        t.id,
-                        Math.max(
-                          0,
-                          Math.round(
-                            off +
-                              (e.clientX -
-                                e.currentTarget.getBoundingClientRect().left) *
-                                scale,
-                          ),
-                        ),
+              {doc.tracks.map((t, trackIdx) => {
+                const audible = isTrackAudible(t, doc.tracks);
+                const isDropTarget =
+                  (ghost?.mode === "move" &&
+                    ghost.ids.length === 1 &&
+                    ghost.hoverTrack === t.id) ||
+                  assetDrop?.trackId === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    className={
+                      "lane" +
+                      (marquee.armed ? " box-cursor" : "") +
+                      (!audible ? " muted-lane" : "") +
+                      (isDropTarget ? " drop-target" : "")
+                    }
+                    data-track={t.id}
+                    style={{ height: rowHeight * (layout.rows.get(t.id) ?? 1) }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const at = sampleFromClientX(
+                        e.clientX,
+                        e.currentTarget.getBoundingClientRect().left,
+                        false,
                       );
-                  }}
-                  onPointerDownCapture={(e) => marquee.begin(e, t.id)}
-                  onPointerMove={marquee.move}
-                  onPointerUp={marquee.finish}
-                  onPointerCancel={marquee.cancel}
-                >
-                  {visible
-                    .filter((c) => c.track === t.id)
-                    .map((c) => {
-                      const g = ghost?.ids.includes(c.id) ? ghost : null;
-                      const left =
-                          (c.start - off + (g && g.mode !== "out" ? g.dx : 0)) /
-                          scale,
-                        right =
+                      onLaneContextMenu(e, t, trackIdx, at);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      const at = sampleFromClientX(
+                        e.clientX,
+                        e.currentTarget.getBoundingClientRect().left,
+                        false,
+                      );
+                      setAssetDrop({
+                        trackId: t.id,
+                        sample: at,
+                        clientX: e.clientX,
+                        clientY: e.clientY,
+                      });
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setAssetDrop((prev) =>
+                          prev?.trackId === t.id ? null : prev,
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setAssetDrop(null);
+                      const a = e.dataTransfer.getData("asset");
+                      if (a)
+                        add(
+                          a,
+                          t.id,
+                          sampleFromClientX(
+                            e.clientX,
+                            e.currentTarget.getBoundingClientRect().left,
+                            false,
+                          ),
+                        );
+                    }}
+                    onPointerDownCapture={(e) => marquee.begin(e, t.id)}
+                    onPointerMove={marquee.move}
+                    onPointerUp={marquee.finish}
+                    onPointerCancel={marquee.cancel}
+                  >
+                    {visible
+                      .filter((c) => c.track === t.id)
+                      .map((c) => {
+                        const g = ghost?.ids.includes(c.id) ? ghost : null;
+                        const left =
+                          (c.start -
+                            off +
+                            (g && g.mode !== "out" ? g.dx : 0)) /
+                          scale;
+                        const right =
                           (end(c) - off + (g && g.mode !== "in" ? g.dx : 0)) /
                           scale;
-                      return (
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          aria-label={"片段 " + c.name}
-                          aria-pressed={selectedIds.includes(c.id)}
-                          data-id={c.id}
-                          className={
-                            "clip " +
-                            (selectedIds.includes(c.id) ? "chosen" : "")
-                          }
-                          style={
-                            {
-                              top: 4 + (layout.band.get(c.id) ?? 0) * rowHeight,
-                              height: rowHeight - 8,
-                              bottom: "auto",
-                              left: Math.max(left, 0),
-                              width: Math.max(
-                                3,
-                                Math.min(width, right) - Math.max(left, 0),
-                              ),
-                              "--accent": t.color,
-                            } as CSSProperties
-                          }
-                          key={c.id}
-                          onPointerDown={(e) => down(e, c, "move")}
-                          onPointerMove={(e) => move(e, c)}
-                          onPointerUp={(e) => up(e, c)}
-                          onPointerCancel={() => {
-                            gesture.current = null;
-                            H(null);
-                          }}
-                          onDoubleClick={inspect}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              select(c.id);
-                              inspect();
+                        const clipW = Math.max(
+                          3,
+                          Math.min(width, right) - Math.max(left, 0),
+                        );
+                        const badges: string[] = [];
+                        if (c.gain !== 0) {
+                          badges.push(
+                            `${c.gain > 0 ? "+" : ""}${Number(c.gain.toFixed(1))}dB`,
+                          );
+                        }
+                        if (c.duck) badges.push("闪避");
+                        if (c.denoise) badges.push("降噪");
+                        if (c.normalize) badges.push("标准化");
+                        if (c.fadeIn > 0 || c.fadeOut > 0) badges.push("淡化");
+
+                        return (
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-label={"片段 " + c.name}
+                            aria-pressed={selectedIds.includes(c.id)}
+                            data-id={c.id}
+                            className={
+                              "clip " +
+                              (selectedIds.includes(c.id) ? "chosen" : "")
                             }
-                          }}
-                        >
-                          <span>{c.name}</span>
-                          <ClipWave
-                            clip={c.id}
-                            asset={c.asset}
-                            track={t.id}
-                            color={t.color}
-                            height={Math.max(1, rowHeight - 28)}
-                            scale={scale}
-                            sourceStart={Math.max(
-                              0,
-                              c.sourceIn +
-                                (g?.mode === "in" ? g.dx : 0) +
-                                Math.round(Math.max(0, -left) * scale),
-                            )}
-                            sourceStop={Math.min(
-                              doc.assets[c.asset].samples,
-                              c.sourceOut +
-                                (g?.mode === "out" ? g.dx : 0) -
-                                Math.round(Math.max(0, right - width) * scale),
-                            )}
-                          />
-                          {left >= 0 && (
-                            <b
-                              className="handle in"
-                              title="裁剪入点"
-                              onPointerDown={(e) => down(e, c, "in")}
+                            style={
+                              {
+                                top:
+                                  4 + (layout.band.get(c.id) ?? 0) * rowHeight,
+                                height: rowHeight - 8,
+                                bottom: "auto",
+                                left: Math.max(left, 0),
+                                width: clipW,
+                                "--accent": t.color,
+                              } as CSSProperties
+                            }
+                            key={c.id}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const laneEl = e.currentTarget.closest<HTMLElement>(
+                                ".lane",
+                              );
+                              const at = sampleFromClientX(
+                                e.clientX,
+                                (
+                                  laneEl ?? e.currentTarget
+                                ).getBoundingClientRect().left,
+                                false,
+                              );
+                              const effectiveIds = selectedIds.includes(c.id)
+                                ? selectedIds
+                                : [c.id];
+                              if (!selectedIds.includes(c.id)) {
+                                choose([c.id], c.id);
+                              }
+                              onClipContextMenu(e, c, at, effectiveIds);
+                            }}
+                            onPointerDown={(e) => down(e, c, "move")}
+                            onPointerMove={(e) => move(e, c)}
+                            onPointerUp={(e) => up(e, c)}
+                            onPointerCancel={() => {
+                              gesture.current = null;
+                              H(null);
+                            }}
+                            onDoubleClick={inspect}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                choose([c.id], c.id);
+                                inspect();
+                              }
+                            }}
+                          >
+                            <span className="clip-head">
+                              <em className="clip-title">{c.name}</em>
+                              {clipW >= 54 && badges.length > 0 && (
+                                <span className="clip-badges">
+                                  {badges.map((b) => (
+                                    <i key={b}>{b}</i>
+                                  ))}
+                                </span>
+                              )}
+                            </span>
+                            <ClipWave
+                              clip={c.id}
+                              asset={c.asset}
+                              track={t.id}
+                              color={t.color}
+                              height={Math.max(1, rowHeight - 28)}
+                              scale={scale}
+                              sourceStart={Math.max(
+                                0,
+                                c.sourceIn +
+                                  (g?.mode === "in" ? g.dx : 0) +
+                                  Math.round(Math.max(0, -left) * scale),
+                              )}
+                              sourceStop={Math.min(
+                                doc.assets[c.asset].samples,
+                                c.sourceOut +
+                                  (g?.mode === "out" ? g.dx : 0) -
+                                  Math.round(Math.max(0, right - width) * scale),
+                              )}
                             />
-                          )}
-                          {right <= width && (
-                            <b
-                              className="handle out"
-                              title="裁剪出点"
-                              onPointerDown={(e) => down(e, c, "out")}
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
-                  {marquee.bounds?.track === t.id && (
-                    <div
-                      className="marquee-rect"
-                      style={{
-                        left: marquee.bounds.left,
-                        top: marquee.bounds.top,
-                        width: marquee.bounds.width,
-                        height: marquee.bounds.height,
-                      }}
-                    />
-                  )}
-                </div>
-              ))}
+                            {left >= 0 && clipW >= 20 && (
+                              <b
+                                className="handle in"
+                                title="裁剪入点"
+                                onPointerDown={(e) => down(e, c, "in")}
+                              />
+                            )}
+                            {right <= width && clipW >= 20 && (
+                              <b
+                                className="handle out"
+                                title="裁剪出点"
+                                onPointerDown={(e) => down(e, c, "out")}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    {assetDrop?.trackId === t.id && (
+                      <div
+                        className="drop-guide"
+                        style={{
+                          left: Math.max(0, (assetDrop.sample - off) / scale),
+                        }}
+                      />
+                    )}
+                    {marquee.bounds?.track === t.id && (
+                      <div
+                        className="marquee-rect"
+                        style={{
+                          left: marquee.bounds.left,
+                          top: marquee.bounds.top,
+                          width: marquee.bounds.width,
+                          height: marquee.bounds.height,
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
+
             {region && (
               <div
                 className="loop-band"
@@ -708,6 +1029,7 @@ export default function Timeline({
           </div>
         </div>
       </div>
+
       <div className="panstrip">
         <span>时间导航</span>
         <input
@@ -722,6 +1044,31 @@ export default function Timeline({
           {clock(off, false)} – {clock(Math.min(off + span, len), false)}
         </small>
       </div>
+
+      {ghost && (
+        <div
+          className="drag-tooltip"
+          style={{
+            left: Math.min(window.innerWidth - 180, ghost.clientX + 14),
+            top: Math.max(10, ghost.clientY - 30),
+          }}
+        >
+          {clock(ghost.previewSample)}
+          {ghostTrackObj ? ` · ${ghostTrackObj.name}` : ""}
+        </div>
+      )}
+      {assetDrop && (
+        <div
+          className="drag-tooltip"
+          style={{
+            left: Math.min(window.innerWidth - 180, assetDrop.clientX + 14),
+            top: Math.max(10, assetDrop.clientY - 30),
+          }}
+        >
+          {clock(assetDrop.sample)}
+          {assetDropTrackObj ? ` · ${assetDropTrackObj.name}` : ""}
+        </div>
+      )}
     </section>
   );
 }

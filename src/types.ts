@@ -66,7 +66,14 @@ export interface Settings {
 export type Op = Record<string, unknown>;
 export const end = (c: Clip) => c.start + c.sourceOut - c.sourceIn;
 export const duration = (d: Doc) =>
-  d.clips.reduce((length, clip) => Math.max(length, end(clip)), d.minimumDuration ?? 0);
+  d.clips.reduce(
+    (length, clip) => Math.max(length, end(clip)),
+    d.minimumDuration ?? 0,
+  );
+export function isTrackAudible(track: Track, tracks: Track[]): boolean {
+  const hasSolo = tracks.some((t) => t.solo);
+  return !track.muted && (!hasSolo || track.solo);
+}
 export function clock(s: number, ms = true) {
   const t = Math.floor((Math.max(0, s) * 1000) / RATE);
   return (
@@ -74,6 +81,51 @@ export function clock(s: number, ms = true) {
       .map((v) => String(v).padStart(2, "0"))
       .join(":") + (ms ? "." + String(t % 1000).padStart(3, "0") : "")
   );
+}
+export function formatTimecode(samples: number): string {
+  const ms = Math.round((Math.max(0, samples) * 1000) / RATE);
+  const mins = Math.floor(ms / 60000);
+  const secs = Math.floor(ms / 1000) % 60;
+  const rem = ms % 1000;
+  return (
+    String(mins).padStart(2, "0") +
+    ":" +
+    String(secs).padStart(2, "0") +
+    "." +
+    String(rem).padStart(3, "0")
+  );
+}
+export function formatSec3(samples: number): string {
+  const s = Math.max(0, samples) / RATE;
+  return String(Number(s.toFixed(3)));
+}
+export function parseTimeToSamples(raw: string): number | null {
+  const text = raw.trim();
+  if (!text) return null;
+  if (text.includes(":")) {
+    const parts = text.split(":");
+    if (parts.length < 2 || parts.length > 3) return null;
+    const nums = parts.map((p) => Number(p));
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    const seconds =
+      parts.length === 3
+        ? nums[0] * 3600 + nums[1] * 60 + nums[2]
+        : nums[0] * 60 + nums[1];
+    return Math.round(seconds * RATE);
+  }
+  const n = Number(text);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * RATE);
+}
+export class ApiError extends Error {
+  status: number;
+  currentRevision?: number;
+  constructor(message: string, status: number, currentRevision?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.currentRevision = currentRevision;
+  }
 }
 export async function api<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(
@@ -88,10 +140,17 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
   );
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
-    throw Error(
+    const revHeader = res.headers.get("X-Studio-Revision");
+    const parsedRev =
+      revHeader !== null && /^\d+$/.test(revHeader)
+        ? Number(revHeader)
+        : undefined;
+    throw new ApiError(
       typeof e.detail === "string" ? e.detail : "请求失败 HTTP " + res.status,
+      res.status,
+      parsedRev,
     );
   }
   return res.json();
 }
-export const sec = (n: number) => Number((n / RATE).toFixed(5));
+export const sec = (n: number) => Number((n / RATE).toFixed(3));

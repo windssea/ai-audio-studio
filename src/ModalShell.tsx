@@ -1,0 +1,105 @@
+import { ReactNode, useEffect, useRef } from "react";
+import { X } from "lucide-react";
+
+const FOCUSABLE =
+  'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+type Props = {
+  title: string;
+  close: () => void;
+  short?: boolean;
+  children: ReactNode;
+};
+
+export function ModalShell({ title, close, short = false, children }: Props) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const el = dialogRef.current;
+    if (el) {
+      const explicit = el.querySelector<HTMLElement>("[data-autofocus], [autofocus]");
+      const inBody = el
+        .querySelector(".dialog-body")
+        ?.querySelector<HTMLElement>(FOCUSABLE);
+      const first = explicit ?? inBody ?? el.querySelector<HTMLElement>(FOCUSABLE);
+      if (first) first.focus();
+      else el.focus();
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const items = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE),
+      ).filter((node) => node.offsetParent !== null);
+      if (!items.length) {
+        e.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !dialogRef.current.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (previous && previous.isConnected && typeof previous.focus === "function") {
+        previous.focus();
+      }
+    };
+  }, []);
+
+  return (
+    <div
+      className="scrim"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+      onContextMenu={(e) => {
+        if (
+          !(e.target as HTMLElement).closest(
+            "input,textarea,[contenteditable]",
+          )
+        ) {
+          e.preventDefault();
+        }
+      }}
+    >
+      <section
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={short ? "dialog short" : "dialog"}
+      >
+        <header>
+          <h2>{title}</h2>
+          <button type="button" aria-label="关闭" onClick={close}>
+            <X size={17} aria-hidden="true" />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
