@@ -1,0 +1,13 @@
+# Windows CPU reference runtime, Python 3.12. Keep separate from the Studio server.
+whisperx==3.8.6
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+torch==2.8.0
+torchaudio==2.8.0
+torchvision==0.23.0
+torchcodec==0.7.0
+pyannote.audio==4.1.1
+transformers==4.57.6
+huggingface-hub==0.36.2
+silero-vad==6.3
+nltk==3.10.4

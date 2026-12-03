@@ -91,6 +91,7 @@ def capabilities():
         },
         "editTypes": [
             "clips.move",
+            "clip.replace-source",
             "track.add",
             "track.delete",
             "track.move",

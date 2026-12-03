@@ -6,7 +6,7 @@
 
 > 克隆 https://github.com/windssea/ai-audio-studio ，按 README 和 AGENTS.md 在本机初始化。台本在〈台本路径〉，原录音和可用分轨在〈素材目录〉，交付到〈输出目录〉。先盘点素材、按台本建立对白粗剪，再处理环境、拟音与配乐。保留自然句尾和呼吸，输出可继续编辑的工程、母带和来源清单；把还需要我听审的地方列出时间码。
 
-仓库提供八个 Codex 项目级 Skill 和可生成的练习声音。克隆后在仓库根目录启动 Codex，即可按名称使用 `$ffmpeg-skill`、`$audio-production-skill`、`$free-audio`，以及五个工作台 Skill。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
+仓库提供十个 Codex 项目级 Skill。克隆后在仓库根目录启动 Codex，即可用 `$whisperx` 对齐对白，或用 `$deepfilternet` 生成降噪分轨。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
 
 ## 专业剪辑首选方案
 
@@ -17,11 +17,11 @@
 | 后期 Skill | **audio-production-skill** | 结合 ffmpeg-skill 安排对白整平、淡化和多轨处理；将处理后的分轨导回工作台，与原声对照。[上游项目](https://github.com/kajisho5/audio-production-skill) |
 | 声效搜索 Skill | **free-audio** | 从 Openverse 找已授权的声音，下载所选文件，连同署名清单登记到素材库。[上游项目](https://github.com/MichaelBarney/agent-skills) |
 | 本地声效库 | **Sonniss + CC0 素材** | 按场景从已有音库检索。Sonniss 素材按所属包的许可登记；标为 CC0 的文件单独保留其来源与 CC0 依据。[Sonniss 素材与许可](https://sonniss.com/gameaudiogdc/) |
-| 人声识别 | **WhisperX** | 需要词级对齐或说话人区分时，在外部工具环境生成带时间码的转写，再对照原声定位剪点。工作台内的转写入口使用 faster-whisper。[WhisperX](https://github.com/m-bain/whisperX) |
-| 音频降噪 | **DeepFilterNet** | 嘈杂对白先取短段做增强，等音量对照尾音和底声；确认时长与起点对齐后，将增强版登记为新素材。工作台的降噪开关使用 FFmpeg。[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) |
+| 人声识别 | **WhisperX** | 用随仓 Skill 生成原始录音的带时码转写，再将词和说话人标签映射到工程剪点。工作台界面的轻量转写继续使用 faster-whisper。[项目入口](.agents/skills/whisperx/SKILL.md) |
+| 音频降噪 | **DeepFilterNet** | 用随仓 Skill 调用 DeepFilterNet3 生成等长对白分轨。保留原声，复听句尾后可单独替换选中片段的音源。工作台已有的频谱降噪开关使用 FFmpeg。[项目入口](.agents/skills/deepfilternet/SKILL.md) |
 | 混音 | **FFmpeg + Pedalboard** | 当前工作台已使用两者处理音频；用工程混音试听对白、环境、拟音和配乐的层次，再以同一工程版本导出。 |
 
-三个上游 Skill 的执行脚本、使用说明和许可证均已随仓库交付。FFmpeg 剪辑和后期使用本机 Python、FFmpeg 与 ffprobe；`free-audio` 使用 Node.js，在线搜索和下载需能访问素材源。WhisperX、DeepFilterNet 模型及 Sonniss 声库按具体节目另行准备。[随仓版本与出处](docs/LICENSES.md#随仓分发的-agent-skill)
+五个制作工具的调用入口随仓库交付。FFmpeg 剪辑和后期使用本机 Python、FFmpeg 与 ffprobe；`free-audio` 使用 Node.js 访问在线素材源。WhisperX 的独立环境和模型、DeepFilterNet 的 CPU 引擎在首次使用时获取并缓存。Sonniss 声库由制作方提供。[随仓版本与出处](docs/LICENSES.md#随仓分发的-agent-skill)
 
 **直接在 Codex 中下达任务：**
 
@@ -32,6 +32,8 @@
 | [ffmpeg-skill](.agents/skills/ffmpeg-skill/SKILL.md) | `.agents/skills/ffmpeg-skill/scripts/` | `py -3.12 .agents/skills/ffmpeg-skill/scripts/probe.py "录音.wav" --json`；精确裁切用同目录 `cut.py`。 |
 | [audio-production-skill](.agents/skills/audio-production-skill/SKILL.md) | `.agents/skills/audio-production-skill/run.py` | `py -3.12 .agents/skills/audio-production-skill/run.py doctor --json` 检查相邻的 FFmpeg Skill；按说明的增益、淡出示例执行后期请求。 |
 | [free-audio](.agents/skills/free-audio/SKILL.md) | `.agents/skills/free-audio/scripts/audio.mjs` | `node .agents/skills/free-audio/scripts/audio.mjs search "rain on window" --sfx --cc0 --limit 6`；试听选中结果后下载。 |
+| [whisperx](.agents/skills/whisperx/SKILL.md) | `.agents/skills/whisperx/run.py` | 把中文对白转成带源时码的 JSON，供 Agent 按台本检查、映射到片段。 |
+| [deepfilternet](.agents/skills/deepfilternet/SKILL.md) | `.agents/skills/deepfilternet/run.py` | 在 Windows x64 上用真实 DeepFilterNet3 处理单声道或双声道音频，写出独立的 48 kHz WAV。 |
 
 以上从仓库根目录运行。在用 uv 初始化的 Windows 机器上，可把 `py -3.12` 换为 `.\.venv\Scripts\python.exe`。后期工具 v1.6.0 使用 16-bit PCM 中间文件；对母带有 24-bit 要求时，优先用原件和工作台的非破坏性剪点出片。
 
@@ -49,7 +51,7 @@ if ($LASTEXITCODE -ne 0) { throw '启动失败，请检查上一条命令输出�
 .\studio.cmd projects
 ```
 
-如果 Agent 已经位于克隆后的仓库，从启动命令开始。首次启动会按锁文件安装 Python 和前端依赖、构建页面，并在本机数据目录生成示例。后续可直接双击 **Start Studio.cmd**。同机已有服务时，启动器可复用服务；全新 checkout 的 `-Build` 会为这一份代码准备可用的 CLI。只有用到语音识别时才需要下载本地权重：
+如果 Agent 已经位于克隆后的仓库，从启动命令开始。首次启动会按锁文件安装 Python 和前端依赖、构建页面，并在本机数据目录生成示例。后续可直接双击 **Start Studio.cmd**。同机已有服务时，启动器可复用服务；全新 checkout 的 `-Build` 会为这一份代码准备可用的 CLI。以下命令用于工作台界面自带的轻量识别模型。WhisperX 的环境和对齐模型由其 Skill 单独管理。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\fetch_models.py
@@ -80,6 +82,44 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:duration=3:s
 
 ## 3. Agent 如何完成正式剪辑
 
+### 用 WhisperX 对台词，用 DeepFilterNet 处理对白
+
+可以直接对 Codex 说：“用 `$whisperx` 识别这条中文录音并给出词级时码；用 `$deepfilternet` 降噪另存，保留自然尾音和原录音。把识别结果对应到指定片段，再让我对听两版。” 两个工具都在制作机运行。WhisperX 的自动初始化使用 `uv` 和 Python 3.12；首次下载包含 PyTorch、ASR 及语言对齐模型，请预留数 GB 空间。DeepFilterNet 使用约 27 MB 的 Windows x64 CPU 引擎。两者均支持普通 CPU。
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$voice = (Resolve-Path -LiteralPath 'D:\AudioJobs\第一场\原录音.wav').Path  # 换为实际原件
+$out = New-Item -ItemType Directory -Path (Join-Path (Split-Path $voice) ('语音后期-' + [guid]::NewGuid()))
+$transcript = Join-Path $out.FullName '原录音.whisperx.json'
+$clean = Join-Path $out.FullName '原录音_降噪.wav'
+& $python .agents/skills/whisperx/run.py $voice --language zh --output $transcript
+if ($LASTEXITCODE -ne 0) { throw '转写未完成，查看 WhisperX 的错误信息' }
+& $python .agents/skills/deepfilternet/run.py denoise $voice --out $clean
+if ($LASTEXITCODE -ne 0) { throw '降噪未完成，查看 DeepFilterNet 的错误信息' }
+```
+
+识别使用完整原文件的时间基准。中文对齐通常细到汉字；读 JSON 时保留未能对齐的内容，并用原声复核重要词句。只需粗转写时可用 `--model tiny --no-align` 输出段落时码。说话人区分为可选项，需要相应模型访问权限。DeepFilterNet 输出 48 kHz、16-bit PCM，保留单声道或双声道。用相近听感音量对照句尾、呼吸和背景声，再决定是否采用。参数和缓存位置见 [WhisperX Skill](.agents/skills/whisperx/SKILL.md) 和 [DeepFilterNet Skill](.agents/skills/deepfilternet/SKILL.md)。
+
+如已在时间轴上剪过这条原录音，下例会把源时码裁到所选片段并换算成成片时码，再将降噪文件登记为衍生素材。先用 `studio.cmd projects` 和 `studio.cmd read 工程ID` 取得真实 ID。换源前确认 `$voice` 对应片段的完整原文件。已有旧服务的机器可用 `studio.cmd skills` 检查 `editTypes` 是否包含 `clip.replace-source`；该操作需启动本版本后端。
+
+```powershell
+$projectId = '<工程 ID>'
+$clipId = '<要处理的片段 ID>'
+$d = .\studio.cmd read $projectId | ConvertFrom-Json
+$clip = $d.clips | Where-Object id -eq $clipId
+if (-not $clip) { throw '工程中找不到该片段' }
+.\studio.cmd map-transcript $projectId $clipId $transcript --out (Join-Path $out.FullName '成片时码.json')
+if ($LASTEXITCODE -ne 0) { throw '请核对转写使用的源录音和所选片段' }
+$asset = .\studio.cmd import-asset $clean --derived-from $clip.asset | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '衍生素材登记失败' }
+.\studio.cmd replace-source $projectId $clipId $asset.id --revision $d.revision
+if ($LASTEXITCODE -ne 0) { throw '核对素材时长和当前工程版本后再试' }
+```
+
+换源只作用于所选片段，保留片段 ID、位置、剪口、增益、淡化和效果开关，其他使用原录音的片段继续播放原声。若原片段已启用频谱降噪，复听时留意是否叠加处理过重。新素材须与完整原件在 48 kHz 工程网格上等长。一次撤销即可恢复原声。读回的 `sourceVerified` 表明是否已按原文件哈希核对转写；原生 WhisperX JSON 缺少哈希时，该值为 `false`。
+
+### 各制作阶段的检查点
+
 | 阶段 | Agent 的动作 | 完成依据 |
 | --- | --- | --- |
 | 盘点和建项 | 核对台本版本、原录音、分轨和参考母带。用 ffprobe 检查时长、声道和采样率。已有工作台工程先 `projects`、`read` 或 `open`；新节目另建工程。 | 记录素材路径、用途、轨道与成片起点。参考母带留作 A/B，避免与等长分轨同时叠放。 |
@@ -93,13 +133,13 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:duration=3:s
 ffmpeg -hide_banner -nostats -i (Join-Path $delivery 'mix.wav') -af 'ebur128=peak=true:framelog=verbose' -f null -
 ```
 
-所有时间轴字段以 **48,000 采样/秒** 表示。`start` 是成片位置；`sourceIn`、`sourceOut` 是源素材区间，右端点不包含在内。不要把 44.1 kHz 文件的原始帧数直接填进 48 kHz 工程。已混在一起的同步声音只能作为现有分轨整体编辑，若要独立调节重叠声源，需要对应原件。工具如果只做了数值检测，交付记录中应注明尚待试听的位置。五个 Skill 的分工和请求示例见 [AGENTS.md](AGENTS.md)。
+所有时间轴字段以 **48,000 采样/秒** 表示。`start` 是成片位置；`sourceIn`、`sourceOut` 是源素材区间，右端点不包含在内。不要把 44.1 kHz 文件的原始帧数直接填进 48 kHz 工程。已混在一起的同步声音只能作为现有分轨整体编辑，若要独立调节重叠声源，需要对应原件。工具如果只做了数值检测，交付记录中应注明尚待试听的位置。[十个 Skill 的分工和请求示例](AGENTS.md)
 
 ## 如何查找素材和调用 Skill
 
 **在工作台里找声音**：展开「素材库」，点「找音效」，选「本地」「Openverse」或「Freesound」，输入动作或场景词（如“玻璃 轻触”或 `rain on window`）。在候选卡片上播放试听，核对作者、许可和来源页。对本地结果点「选用素材」，对在线结果选择下载。回到素材库，把选中的声音拖到目标轨道的动作发生处。
 
-**让 Agent 来做**：可以直接说“在第 2 秒放半秒玻璃轻碰声，先找本地素材，核对授权后加到拟音轨”。工作台启动后，`.\studio.cmd skills` 的 `skills` 列出下表五个接口及其动作，`localSkills` 列出另外三个随仓工具的说明文件。前者通过 `studio.cmd skill` 操作工程，后者在制作机运行。
+**让 Agent 来做**：可以直接说“在第 2 秒放半秒玻璃轻碰声，先找本地素材，核对授权后加到拟音轨”。工作台启动后，`.\studio.cmd skills` 的 `skills` 列出下表五个接口及其动作，`localSkills` 列出五个随仓制作工具的说明文件。前者通过 `studio.cmd skill` 操作工程，后者在制作机运行。
 
 | Skill | 何时调用 | 动作 |
 | --- | --- | --- |
@@ -215,7 +255,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |
 | 历史与输出 | `undo/redo 工程ID --revision 版本`；`render 工程ID 格式 --revision 版本 --wait`；`job 任务ID` |
 
-本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行工作台动作，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。[八个项目级 Skill 的操作入口](AGENTS.md)
+本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行工作台动作，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。[十个项目级 Skill 的操作入口](AGENTS.md)
 
 ## 存储与导出
 
@@ -229,7 +269,13 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 
 ## 复现验收
 
-仅验证三个随仓 Skill 时，运行 `py -3.12 -B tests/verify_external_skills.py`。测试使用临时目录内的合成 WAV，检查裁切、后期增益和从清单生成署名；需要 Node.js、FFmpeg 和 ffprobe，可离线运行。
+| 要验证的功能 | 从已初始化的仓库根目录运行 |
+| --- | --- |
+| 裁切、后期增益和素材署名 | `.\.venv\Scripts\python.exe -B tests/verify_external_skills.py`，需 Node.js、FFmpeg、ffprobe。 |
+| WhisperX 时码映射、衍生素材换源与撤销 | `.\.venv\Scripts\python.exe -B tests/verify_speech_bridge.py`，自动启动和关闭临时服务，以带已知时码的测试 JSON 核对时间轴。 |
+| DeepFilterNet3 离线推理、静音和片尾 | 先用其入口执行 `setup`，再运行 `.\.venv\Scripts\python.exe -B tests/verify_deepfilternet.py`。自定义缓存可传 `--cache-dir <目录>`。 |
+
+三个脚本都使用临时工程或素材。要复测 WhisperX 的实际识别和强制对齐，按[中文对白示例](#用-whisperx-对台词用-deepfilternet-处理对白)使用整段原录音并读回输出 JSON。下面是工作台的完整回归。
 
 ```powershell
 & '.\Start Studio.cmd' -NoBrowser

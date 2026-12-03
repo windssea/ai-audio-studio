@@ -1,6 +1,6 @@
 # Windows 本机验收
 
-2026 年 12 月 2 日使用 Chrome、Playwright、外部 Python CLI、FFmpeg、ffprobe 和 OpenTimelineIO 完成以下验证。UI 与 CLI 连接同一 FastAPI 实例，测试在独立工程进行。
+2026 年 12 月 2 日验收工作台 UI、CLI 和导出。12 月 3 日在 Windows x64 CPU 上验收两个语音 Skill，用独立端口和数据目录测试它们与时间轴的衔接。
 
 ## 从干净工作目录初始化
 
@@ -10,9 +10,23 @@
 
 ## 随仓 Skill 的执行与交接
 
-Codex CLI 的 `skills/list` 扫描仓库根目录，返回八个启用的仓库级 Skill。中文路径测试覆盖两个处理工具的衔接：`ffmpeg-skill` 从一段 48 kHz 录音精确裁出 48,000 帧，`audio-production-skill` 使用同仓执行后端调低 6 dB，输出增益实测为 −6.000 dB。复测命令为 `py -3.12 -B tests/verify_external_skills.py`，需本机 Node、FFmpeg、ffprobe。
+Codex CLI 的 `skills/list` 从仓库根目录发现十个启用的项目级 Skill，均来自本仓的 `.agents/skills/`。五个本地工具是 `ffmpeg-skill`、`audio-production-skill`、`free-audio`、`whisperx` 和 `deepfilternet`。五个工作台接口是 `audio-director`、`audio-editor`、`audio-render`、`sound-search` 和 `visual-editor`。
+
+中文路径测试中，`ffmpeg-skill` 从一段 48 kHz 录音精确裁出 48,000 帧，`audio-production-skill` 使用同仓执行后端调低 6 dB，输出增益实测为 −6.000 dB。复测命令为 `py -3.12 -B tests/verify_external_skills.py`，需本机 Node、FFmpeg、ffprobe。
 
 `free-audio` 经 Openverse 检索到实际的 CC0 窗边雨声，并下载到独立目录。文件为 Freesound CDN MP3 预览，清单保留了最终媒体地址及预览标记。通过 `import-asset --free-audio` 接入工作台时，核对了素材 ID、作者、许可、来源页和许可链接；旧版清单同样可用于登记。将素材 ID 编入独立工程并导出版权 CSV 后读回核对。上述离线复测使用临时合成音与本地署名清单。
+
+### WhisperX 中文识别与成片时码
+
+实际运行 WhisperX 3.8.6，在 CPU 上对一条 8.247458 秒的中文合成对白做 ASR 和中文 CTC 强制对齐。tiny 在干净版得到 1 段、21 个带起止时码的汉字，首字从源录音 0.746 秒开始。默认 small 在带噪版得到 1 段、21 个带起止时码的汉字，首字从 0.758 秒开始，末字在 6.586 秒结束。small 的复测指定 `--language zh`，设置 `HF_HUB_OFFLINE=1`，复用了已准备的模型。读回 JSON，核对了源文件 SHA-256 及 48 kHz 时间坐标。无 Hugging Face 凭证时，`--diarize` 提示需要授权。带授权的说话人区分和 CUDA 推理尚未验证。[WhisperX 运行方法](../.agents/skills/whisperx/SKILL.md)
+
+`map-transcript` 在独立工程中校验源 SHA-256，按片段源入点、出点裁边，再将词句映射到成片采样坐标。测试还检查了跨剪口的词、恰好落在端点的词、没有对齐时码的词和哈希不匹配的录音。[映射与换源回归](../tests/verify_speech_bridge.py)
+
+### DeepFilterNet3 降噪与可撤销换源
+
+用 v0.5.6 官方 Windows x64 CPU 引擎执行 `denoise --offline`，程序内含 DeepFilterNet3，大小 26,912,256 字节，SHA-256 为 `75e11fa16445f560cb6b021521ddb89e89270d13b83089705d98776f58fd7915`。在同一条带噪对白上，默认 12 dB 衰减上限生成 48 kHz 单声道 PCM16 WAV。输入和输出均为 395,878 帧。对源时间 0.85–1.35 秒、6.00–6.45 秒的对白做互相关，两处峰值偏移均为 0 帧。两处无对白区间（0.15–0.55 秒和 7.30–8.00 秒）的 RMS 分别下降 11.97 和 12.00 dB。这些数值用于核对底噪与对齐，音色和可懂度仍需按节目听审。[DeepFilterNet 运行方法](../.agents/skills/deepfilternet/SKILL.md)
+
+独立回归另测了 48 kHz 单声道和 44.1 kHz 双声道。后一条重采样后解码得到 144,002 帧，按工程网格写出 144,001 帧。两组均保留数字静音、静音前和片尾最后 20 毫秒的信号。在支持 `clip.replace-source` 的本版服务上，换源保留了片段 ID、剪点和淡化包络，其他片段继续引用原音。撤销后读取的试听 WAV 与换源前逐字节一致。非等长替换被拒绝，过期版本返回冲突。[离线引擎回归](../tests/verify_deepfilternet.py)
 
 ## 时间轴和波形
 

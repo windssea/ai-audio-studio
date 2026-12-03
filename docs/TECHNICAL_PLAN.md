@@ -13,13 +13,13 @@
 | 后期 Skill | `audio-production-skill` | 用于制定和执行人声修整、均衡、压缩及多轨后期。可直接调节的增益和淡化写入时间轴；外部效果链可输出等时长处理分轨，在工作台与原声等响度对听。 |
 | 声效搜索 Skill | `free-audio` | 按剧情中的动作或空间找拟音、环境和配乐。使用外部 Skill 时，同时取回音频、来源和署名记录；仓库内的 `sound-search` 也能匹配本地候选并检索 Openverse/Freesound。[free-audio 上游说明](https://github.com/MichaelBarney/agent-skills) |
 | 本地声效库 | Sonniss + CC0 素材 | 将已取得的声库保存在制作机，按本次需要选取文件导入。Sonniss GDC 合集填写对应批次的 Sonniss 许可；标明 CC0 的素材填写其 CC0 声明与来源，分别保存依据。[Sonniss GDC 合集许可](https://sonniss.com/gdc-bundle-license/) |
-| 人声识别 | WhisperX | 优先用于需要词级对齐或多人说话人标签的任务。外部运行后保留源文件及词句时间戳，按下文换算剪点。仓内 `audio-editor transcribe` 另提供基于本地 faster-whisper 模型的片段识别。[WhisperX](https://github.com/m-bain/whisperX) |
-| 音频降噪 | DeepFilterNet | 对受到噪声干扰的对白先处理短样，再决定是否处理整条人声。外部增强输出新 WAV，检查延迟及尾音，再登记为独立素材。仓内片段的降噪开关使用 FFmpeg 频谱降噪。[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) |
+| 人声识别 | WhisperX | 随仓 Skill 在独立环境运行 ASR 和强制对齐，输出带源文件哈希的词句时码。用 `map-transcript` 对应到已剪片段；说话人区分按需启用。工作台界面另提供 faster-whisper 片段识别。[WhisperX 入口](../.agents/skills/whisperx/SKILL.md) |
+| 音频降噪 | DeepFilterNet | 随仓 Skill 调用校验过的 DeepFilterNet3 引擎，将对白写入新的 WAV，补偿延迟并校验长度。经对听后可通过 `replace-source` 替换选中片段。已有 FFmpeg 频谱降噪开关保持独立。[DeepFilterNet 入口](../.agents/skills/deepfilternet/SKILL.md) |
 | 混音 | FFmpeg + Pedalboard | 已接入工作台。FFmpeg 负责解码、重采样、部分处理和编码，Pedalboard 参与增益处理，NumPy 完成声像、淡化、闪避和叠加。用 `audio-render` 固定工程版本导出，再读回母带和分轨。 |
 
 ### 外部成果怎样回到工作台
 
-1. **确定 Skill 版本。** 仓库分发八个项目级 Skill。剪辑与后期使用随仓固定的 kajisho5 配套实现；`audio-production-skill/run.py` 自动定位相邻的 `ffmpeg-skill`。`free-audio` 通过随仓 Node.js 脚本搜索和下载。按本地 `SKILL.md` 选用参数，记录版本和产物路径。通过 `studio.cmd import-asset` 将处理文件登记到素材库，在线音效加 `--free-audio` 带入清单中的来源和许可。[版本、许可证与本仓改动](LICENSES.md#随仓分发的-agent-skill) · [项目 Skill](../AGENTS.md)
+1. **确定 Skill 版本。** 仓库分发十个项目级 Skill。剪辑与后期使用随仓固定的 kajisho5 配套实现；`audio-production-skill/run.py` 自动定位相邻的 `ffmpeg-skill`。`free-audio` 使用 Node.js；WhisperX 独立安装语音运行环境，DeepFilterNet 拉取固定版本的 CPU 引擎和模型。按本地 `SKILL.md` 选用参数，记录版本和产物路径。通过 `studio.cmd import-asset` 将处理文件登记到素材库，衍生文件可用 `--derived-from` 带入原素材授权，在线音效使用 `--free-audio`。[版本、许可证与本仓改动](LICENSES.md#随仓分发的-agent-skill) · [项目 Skill](../AGENTS.md)
 2. **保留识别的时间基准。** WhisperX 分析完整原录音时，先把词的源时间换成 `round(源秒 × 48000)`，仅处理与片段 `[sourceIn, sourceOut)` 相交的区间。成片坐标为 `start + 源采样点 - sourceIn`。例如片段使用源 12–18 秒并放在成片 30 秒，源第 14.25 秒的词对应成片 32.25 秒。识别输入若是截取的小段，先补上这段在源文件中的偏移。缺少对齐时间、多人抢话或说话人存疑的位置留作听审。[WhisperX 对齐与分人说明](https://github.com/m-bain/whisperX)
 3. **检查处理分轨的对齐。** DeepFilterNet 或后期 Skill 输出单独的处理文件，保留全轨处理或截取区间的原始起点。用 ffprobe 核对声道、采样率和时长，并在开头及结尾对比可辨认的辅音或瞬态。发现固定延迟时先量出偏移，再补偿并复核；首尾偏移不一致时检查导出时钟。把处理版注册为新素材，原版和处理版交替独奏，以相近响度听句尾、齿音和房间底声，正式混音只启用选定版本。
 4. **把声效及出处一起登记。** `free-audio` 下载的文件或 Sonniss/CC0 本地素材，通过 `POST /api/assets/path` 传入绝对文件路径及 `attribution` 中的作者、提供方、来源、许可和许可链接。使用返回的素材 `id` 将片段放到实际轨道，再导出 `licenses` 核对所用条目。Sonniss 原声文件的独立分发受其条款限制；交接工程源媒体时按具体素材取得时的许可处理。[工作台导入示例](../README.md) · [Sonniss 许可](https://sonniss.com/gdc-bundle-license/)

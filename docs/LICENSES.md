@@ -36,6 +36,11 @@
 
 ## 本机语音模型
 
+| 随项目提供的入口 | 首次运行取得的资源 | 来源与许可 |
+| --- | --- | --- |
+| [WhisperX](../.agents/skills/whisperx/SKILL.md) | WhisperX 3.8.6、独立 Python 依赖、多语 ASR 权重及目标语言的对齐权重 | WhisperX 为 BSD-2-Clause。默认 small 的 CTranslate2 权重来自 Systran（MIT），默认中文 CTC 对齐模型来自 jonatasgrosman（Apache-2.0）。可选说话人区分使用 gated 模型，按模型页面的访问条件单独配置。[WhisperX 发行包](https://pypi.org/project/whisperx/3.8.6/) · [ASR 模型](https://huggingface.co/Systran/faster-whisper-small) · [中文对齐模型](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn) · [说话人区分模型](https://huggingface.co/pyannote/speaker-diarization-community-1) |
+| [DeepFilterNet](../.agents/skills/deepfilternet/SKILL.md) | Windows x64 的官方 v0.5.6 引擎，内含 DeepFilterNet3 模型，26,912,256 字节；SHA-256 为 `75e11fa16445f560cb6b021521ddb89e89270d13b83089705d98776f58fd7915` | 项目当前声明源码与仓内权重可选 MIT 或 Apache-2.0。启动器从官方发布页按需获取并验证文件。[固定版本发布页](https://github.com/Rikorose/DeepFilterNet/releases/tag/v0.5.6) · [许可说明](https://github.com/Rikorose/DeepFilterNet#license) |
+
 选中片段的人声识别使用 Systran/faster-whisper-tiny（MIT）。CTranslate2 在 CPU 上以 int8 运行，faster-whisper 同捆的 Silero VAD v6 用于检测语音，Silero VAD 上游为 MIT。单独的下载清单锁定 Whisper 权重、配置和分词文件的上游提交、SHA-256 与下载地址。它们保存在本机数据目录的 models/whisper-tiny 中。[语音模型锁文件](../scripts/models.json) · [Whisper 模型卡](https://huggingface.co/Systran/faster-whisper-tiny) · [Silero VAD](https://github.com/snakers4/silero-vad)
 
 ## 素材

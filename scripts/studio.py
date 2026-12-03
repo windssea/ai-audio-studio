@@ -1,6 +1,7 @@
 """AI Audio Studio public CLI. JSON output, integer revisions, no third-party Python imports."""
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -75,6 +76,86 @@ def free_audio_credit(media):
     return credit
 
 
+def derived_credit(base, media, asset_id):
+    original = next((a for a in call(base + "/assets") if a["id"] == asset_id), None)
+    if original is None:
+        raise ValueError("Original asset ID does not exist")
+    src = Path(call(base + "/settings")["home"]) / original["path"]
+    if src.resolve() == media:
+        raise ValueError("A derived asset must have its own file")
+    credit = original["attribution"]
+    return {
+        **credit,
+        "derivedFrom": asset_id,
+        "variant": "处理分轨 · " + (credit.get("variant") or "原素材"),
+    }
+
+
+def timeline_span(row, clip):
+    """Map one complete source-seconds range to the audible part of this clip."""
+    start, end = row.get("start"), row.get("end")
+    if not all(type(t) in (float, int) and 0 <= t <= sys.maxsize / RATE for t in (start, end)):
+        raise ValueError("WhisperX timestamps must be finite nonnegative source seconds")
+    if end < start:
+        raise ValueError("WhisperX end precedes start")
+    a, b = round(start * RATE), round(end * RATE)
+    source_in, source_out = int(clip["sourceIn"]), int(clip["sourceOut"])
+    left, right = max(a, source_in), min(b, source_out)
+    # A zero-duration aligned token is a point inside the half-open clip.
+    if right <= left and not (a == b and source_in <= a < source_out):
+        return None
+    offset = int(clip["start"]) - source_in
+    return {
+        "sourceStart": start, "sourceEnd": end,
+        "startSample": left + offset, "endSample": right + offset,
+        "start": (left + offset) / RATE, "end": (right + offset) / RATE,
+        "clipped": a != left or b != right,
+    }
+
+
+def map_transcript(doc, clip_id, transcript):
+    if not isinstance(transcript, dict) or not isinstance(transcript.get("segments"), list):
+        raise ValueError("Expected WhisperX JSON with a segments array")
+    if transcript.get("timeBase", "source_seconds") != "source_seconds":
+        raise ValueError("Input must use seconds from the start of the complete source file")
+    c = next((c for c in doc["clips"] if c["id"] == clip_id), None)
+    if c is None:
+        raise ValueError("Clip ID does not exist in this project")
+    segments = []
+    for segment in transcript["segments"]:
+        if not isinstance(segment, dict):
+            raise ValueError("Invalid WhisperX segment")
+        span = timeline_span(segment, c)
+        if span is None:
+            continue
+        mapped = dict(span, sourceText=segment.get("text", ""), words=[], unplacedWords=[])
+        if "speaker" in segment:
+            mapped["speaker"] = segment["speaker"]
+        words = segment.get("words")
+        if words is None:
+            words = []
+        if not isinstance(words, list):
+            raise ValueError("Expected an array of WhisperX words")
+        for index, word in enumerate(words):
+            if not isinstance(word, dict) or not isinstance(word.get("word"), str):
+                raise ValueError("Invalid WhisperX word")
+            token = {"word": word["word"], "index": index}
+            if "speaker" in word:
+                token["speaker"] = word["speaker"]
+            if word.get("start") is None or word.get("end") is None:
+                mapped["unplacedWords"].append(token)
+                continue
+            word_span = timeline_span(word, c)
+            if word_span is not None:
+                mapped["words"].append({**token, **word_span})
+        segments.append(mapped)
+    return {
+        "project": doc["id"], "revision": doc["revision"], "clip": c["id"], "asset": c["asset"],
+        "timeBase": "timeline_seconds", "sampleRate": RATE, "language": transcript.get("language"),
+        "segments": segments,
+    }
+
+
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url", default="http://127.0.0.1:17861")
@@ -83,13 +164,20 @@ def arguments():
         sub.add_parser(base)
     register = sub.add_parser("import-asset", help="Register a local audio file by reference")
     register.add_argument("path", type=Path)
-    register.add_argument(
+    origin = register.add_mutually_exclusive_group()
+    origin.add_argument(
         "--free-audio", action="store_true",
         help="Read credits from the adjacent .free-audio-manifest.json",
     )
+    origin.add_argument("--derived-from", metavar="ASSET_ID", help="Keep source credit on a processed copy")
     sub.add_parser("new").add_argument("name")
     read = sub.add_parser("read")
     read.add_argument("project")
+    mapping = sub.add_parser("map-transcript", help="Map full-source WhisperX times onto an existing clip")
+    mapping.add_argument("project")
+    mapping.add_argument("clip")
+    mapping.add_argument("transcript", type=Path)
+    mapping.add_argument("--out", type=Path, help="Write to a new JSON file instead of stdout")
     save = sub.add_parser("save")
     save.add_argument("project")
     save.add_argument("--out", required=True, type=Path)
@@ -99,6 +187,7 @@ def arguments():
         "edit",
         "move",
         "split",
+        "replace-source",
         "gain",
         "track-add",
         "track-rename",
@@ -126,6 +215,9 @@ def arguments():
                 type=float,
                 help="position in seconds on project timeline",
             )
+        if name == "replace-source":
+            action.add_argument("clip", help="Clip ID to keep")
+            action.add_argument("asset", help="Registered, equal-length replacement asset ID")
         if name == "gain":
             action.add_argument("track")
             change = action.add_mutually_exclusive_group(required=True)
@@ -194,6 +286,8 @@ def execute(args):
         body = {"path": str(media)}
         if args.free_audio:
             body["attribution"] = free_audio_credit(media)
+        elif args.derived_from:
+            body["attribution"] = derived_credit(base, media, args.derived_from)
         return call(base + "/assets/path", body)
     if cmd == "new":
         return call(base + "/projects", {"name": args.name})
@@ -204,6 +298,28 @@ def execute(args):
     url = base + "/projects/" + args.project
     if cmd == "read":
         return call(url)
+    if cmd == "map-transcript":
+        doc = call(url)
+        transcript = input_json(args.transcript)
+        result = map_transcript(doc, args.clip, transcript)
+        metadata = transcript.get("source")
+        digest = metadata.get("sha256") if isinstance(metadata, dict) else None
+        result["sourceVerified"] = False
+        if digest is not None:
+            home = Path(call(base + "/settings")["home"])
+            media = home / "projects" / doc["id"] / doc["assets"][result["asset"]]["path"]
+            with media.open("rb") as f:
+                actual = hashlib.file_digest(f, "sha256").hexdigest()
+            if not isinstance(digest, str) or actual != digest.lower():
+                raise ValueError("WhisperX source hash differs from the clip's file")
+            result["sourceVerified"] = True
+        if args.out is None:
+            return result
+        data = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
+        with args.out.open("x", encoding="utf-8") as f:
+            f.write(data)
+        return {"ok": True, "file": str(args.out.resolve()), "project": doc["id"],
+                "revision": doc["revision"], "sourceVerified": result["sourceVerified"]}
     if cmd == "save":
         snapshot = call(url + "/save")
         with args.out.open("x", encoding="utf8") as f:
@@ -238,6 +354,8 @@ def execute(args):
             time.sleep(0.35)
     if cmd == "edit":
         ops = input_json(args.input)
+    elif cmd == "replace-source":
+        ops = [{"type": "clip.replace-source", "id": args.clip, "asset": args.asset}]
     elif cmd == "track-add":
         ops = [
             {"type": "track.add", "name": args.name, "role": args.role, "id": args.id}

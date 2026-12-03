@@ -185,6 +185,14 @@ def item(rows, ident):
     raise ValueError("轨道或片段已不存在")
 
 
+def project_asset(doc, asset_id):
+    if not isinstance(asset_id, str):
+        raise ValueError("素材 ID 无效")
+    a = asset(asset_id)
+    a["path"] = relative(ROOT / a["path"], docpath(doc["id"]).parent)
+    return a
+
+
 def modify(doc, op):
     if not isinstance(op, dict):
         raise ValueError("操作必须是 JSON 对象")
@@ -256,9 +264,7 @@ def modify(doc, op):
         return
     if kind == "add":
         track = item(doc["tracks"], op["track"])
-        a = asset(op["asset"])
-        path = ROOT / a["path"]
-        a["path"] = relative(path, docpath(doc["id"]).parent)
+        a = project_asset(doc, op["asset"])
         doc["assets"][a["id"]] = a
         c = dict(
             id=uid(),
@@ -294,6 +300,18 @@ def modify(doc, op):
             if k in op:
                 c[k] = op[k]
         doc["clips"].append(c)
+        validate_clip(doc, c)
+        return
+    if kind == "clip.replace-source":
+        if op.keys() != {"type", "id", "asset"}:
+            raise ValueError("换源需要片段 ID 与新素材 ID")
+        c = item(doc["clips"], op["id"])
+        original = doc["assets"][c["asset"]]
+        a = project_asset(doc, op["asset"])
+        if not a["audio"] or a["samples"] != original["samples"]:
+            raise ValueError("换源须使用与完整原素材在 48 kHz 网格等长的音频")
+        doc["assets"].setdefault(a["id"], a)
+        c["asset"] = a["id"]
         validate_clip(doc, c)
         return
     if kind == "track":

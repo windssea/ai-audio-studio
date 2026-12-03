@@ -2,11 +2,13 @@
 
 接到制作任务时先读 [README 的初始化、素材导入和交付流程](README.md)，再按任务选择下方 Skill。仓库可以独立克隆。台本和源媒体由制作者在本机提供，实际路径以本次任务为准。使用已有工程时从真实工程 ID 读取当前轨道和片段；新任务可用 [first_edit.py](examples/first_edit.py) 建立可试听的独立草稿。
 
-按 [专业剪辑首选方案](README.md#专业剪辑首选方案) 选择制作工具。从当前克隆的 `.agents/skills/` 读取对应 Skill。下列三个工具直接运行本地脚本，接下来的五个工作台 Skill 通过版本化接口操作工程：
+按 [专业剪辑首选方案](README.md#专业剪辑首选方案) 选择制作工具。从当前克隆的 `.agents/skills/` 读取对应 Skill。五个制作工具直接运行本地脚本，另外五个工作台 Skill 通过版本化接口操作工程。
 
 - [ffmpeg-skill](.agents/skills/ffmpeg-skill/SKILL.md) 探测、裁切和转换音频，使用本目录的 Python 脚本。
 - [audio-production-skill](.agents/skills/audio-production-skill/SKILL.md) 按给定参数执行后期请求。使用随附的 `run.py`，它默认加载同仓的 FFmpeg Skill。
 - [free-audio](.agents/skills/free-audio/SKILL.md) 通过 Openverse 找素材，下载后保留清单，执行 `.\studio.cmd import-asset <声音路径> --free-audio` 获得可用于编排的素材 ID。
+- [whisperx](.agents/skills/whisperx/SKILL.md) 转写完整源录音并对齐词级时码。执行 `studio.cmd map-transcript 工程ID 片段ID 源转写.json` 获取相应成片时码。
+- [deepfilternet](.agents/skills/deepfilternet/SKILL.md) 在独立文件中增强对白。用 `import-asset 增强.wav --derived-from 原素材ID` 保留来源，经对听后可用 `replace-source` 在选中的片段换源。[完整命令](README.md#用-whisperx-对台词用-deepfilternet-处理对白)
 
 普通处理分轨可以用 `.\studio.cmd import-asset <分轨路径>` 登记。查找声音时参照 [找素材、试听与调用 Skill 的示例](README.md#如何查找素材和调用-skill)，在交付记录里保留实际使用的工具和素材来源。
 

@@ -5,7 +5,7 @@ description: 以稳定 ID 读取或编辑 AI Audio Studio 的可视化时间轴�
 
 # visual-editor
 
-通过 projects 获取项目 ID。read 返回 tracks、clips、assets、revision 等。edit 支持 track.add、track.move、track.delete、add、clip、clips.move、track、split、delete、rename、undo、redo。轨道 ID 与用途 role 分离，同类可重复；整组移动使用 ids 和 delta 整数采样。
+通过 projects 获取项目 ID。read 返回 tracks、clips、assets、revision 等。edit 支持 track.add、track.move、track.delete、add、clip、clip.replace-source、clips.move、track、split、delete、rename、undo、redo。轨道 ID 与用途 role 分离，同类可重复；整组移动使用 ids 和 delta 整数采样。处理版与原素材全长相同时，可用 clip.replace-source 的 id（目标片段）和 asset（新素材）替换该片段的音源，一次撤销恢复。
 
 支持动作：read, edit。先从仓库根目录运行 `.\studio.cmd projects`，再运行 `.\studio.cmd read $projectId`。保留读到的 revision。把下面的 JSON 保存为 UTF-8 的 request.json。
 
