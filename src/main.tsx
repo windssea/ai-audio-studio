@@ -625,6 +625,25 @@ function App() {
         action: () => Modal("inspect"),
       },
       {
+        id: "clip-clear-fades",
+        label: "清除淡入淡出",
+        icon: <RotateCcw size={13} />,
+        disabled: !chosenClips.some((c) => c.fadeIn > 0 || c.fadeOut > 0),
+        disabledReason: !chosenClips.some((c) => c.fadeIn > 0 || c.fadeOut > 0)
+          ? "无淡入淡出"
+          : undefined,
+        action: () => {
+          const ops: Op[] = chosenClips
+            .filter((c) => c.fadeIn > 0 || c.fadeOut > 0)
+            .map((c) => ({
+              type: "clip",
+              id: c.id,
+              set: { fadeIn: 0, fadeOut: 0 },
+            }));
+          if (ops.length) void edit(ops);
+        },
+      },
+      {
         id: "clip-move-track",
         label: "移动到音轨",
         icon: <ArrowUpDown size={13} />,

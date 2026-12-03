@@ -202,6 +202,7 @@ export default function Timeline({
     clientX: number;
     clientY: number;
     previewSample: number;
+    fadeValue?: number;
   } | null>(null);
 
   const [assetDrop, setAssetDrop] = useState<{
@@ -464,9 +465,33 @@ export default function Timeline({
     return Math.max(-g.minStart, delta);
   }
 
+  function computeFadeSamples(g: Gesture, c: Clip, clientX: number) {
+    const clipDur = Math.max(0, c.sourceOut - c.sourceIn);
+    const deltaSamples = Math.round((clientX - g.x) * g.scale);
+    if (g.mode === "fadeIn") {
+      const maxFade = Math.max(0, clipDur - c.fadeOut);
+      return Math.max(0, Math.min(maxFade, c.fadeIn + deltaSamples));
+    }
+    const maxFade = Math.max(0, clipDur - c.fadeIn);
+    return Math.max(0, Math.min(maxFade, c.fadeOut - deltaSamples));
+  }
+
   function move(e: PointerEvent, c: Clip) {
     const g = gesture.current;
     if (g?.id !== c.id) return;
+    if (g.mode === "fadeIn" || g.mode === "fadeOut") {
+      const fadeValue = computeFadeSamples(g, c, e.clientX);
+      H({
+        ids: g.ids,
+        mode: g.mode,
+        dx: 0,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        previewSample: fadeValue,
+        fadeValue,
+      });
+      return;
+    }
     const dx = displacement(g, c, e.clientX);
     const hoverTrack =
       g.mode === "move" && g.ids.length === 1
@@ -492,6 +517,18 @@ export default function Timeline({
     if (!g || g.id !== c.id) return;
     gesture.current = null;
     H(null);
+    if (g.mode === "fadeIn" || g.mode === "fadeOut") {
+      if (Math.abs(e.clientX - g.x) < 3) return;
+      const nextVal = computeFadeSamples(g, c, e.clientX);
+      const prevVal = g.mode === "fadeIn" ? c.fadeIn : c.fadeOut;
+      if (nextVal !== prevVal) {
+        void edit(
+          [{ type: "clip", id: c.id, set: { [g.mode]: nextVal } }],
+          g.revision,
+        );
+      }
+      return;
+    }
     const destination =
       g.mode === "move" && g.ids.length === 1
         ? document
@@ -858,28 +895,77 @@ export default function Timeline({
                       .filter((c) => c.track === t.id)
                       .map((c) => {
                         const g = ghost?.ids.includes(c.id) ? ghost : null;
+                        const isFadeGhost =
+                          g?.mode === "fadeIn" || g?.mode === "fadeOut";
                         const left =
                           (c.start -
                             off +
-                            (g && g.mode !== "out" ? g.dx : 0)) /
+                            (g && !isFadeGhost && g.mode !== "out" ? g.dx : 0)) /
                           scale;
                         const right =
-                          (end(c) - off + (g && g.mode !== "in" ? g.dx : 0)) /
+                          (end(c) -
+                            off +
+                            (g && !isFadeGhost && g.mode !== "in" ? g.dx : 0)) /
                           scale;
-                        const clipW = Math.max(
-                          3,
-                          Math.min(width, right) - Math.max(left, 0),
+                        const visLeft = Math.max(left, 0);
+                        const visRight = Math.min(width, right);
+                        const clipW = Math.max(3, visRight - visLeft);
+                        const fullW = Math.max(1, right - left);
+                        const localStart = left - visLeft;
+                        const localEnd = right - visLeft;
+                        const clipDur = Math.max(0, c.sourceOut - c.sourceIn);
+                        const effFadeIn = Math.min(
+                          clipDur,
+                          Math.max(
+                            0,
+                            g?.mode === "fadeIn" && g.fadeValue !== undefined
+                              ? g.fadeValue
+                              : c.fadeIn,
+                          ),
                         );
-                        const badges: string[] = [];
-                        if (c.gain !== 0) {
-                          badges.push(
-                            `${c.gain > 0 ? "+" : ""}${Number(c.gain.toFixed(1))}dB`,
+                        const effFadeOut = Math.min(
+                          clipDur,
+                          Math.max(
+                            0,
+                            g?.mode === "fadeOut" && g.fadeValue !== undefined
+                              ? g.fadeValue
+                              : c.fadeOut,
+                          ),
+                        );
+                        const fadeInPx = Math.min(fullW, effFadeIn / scale);
+                        const fadeOutPx = Math.min(fullW, effFadeOut / scale);
+                        const fadeTitleParts: string[] = [];
+                        if (effFadeIn > 0)
+                          fadeTitleParts.push(
+                            `淡入 ${(effFadeIn / RATE).toFixed(2)}s`,
                           );
+                        if (effFadeOut > 0)
+                          fadeTitleParts.push(
+                            `淡出 ${(effFadeOut / RATE).toFixed(2)}s`,
+                          );
+                        const fadeBadgeTitle = fadeTitleParts.join(" · ");
+
+                        const badges: { text: string; title?: string }[] = [];
+                        if (c.gain !== 0) {
+                          badges.push({
+                            text: `${c.gain > 0 ? "+" : ""}${Number(c.gain.toFixed(1))}dB`,
+                          });
                         }
-                        if (c.duck) badges.push("闪避");
-                        if (c.denoise) badges.push("降噪");
-                        if (c.normalize) badges.push("标准化");
-                        if (c.fadeIn > 0 || c.fadeOut > 0) badges.push("淡化");
+                        if (c.duck) badges.push({ text: "闪避" });
+                        if (c.denoise) badges.push({ text: "降噪" });
+                        if (c.normalize) badges.push({ text: "标准化" });
+                        if (effFadeIn > 0 || effFadeOut > 0) {
+                          badges.push({ text: "淡化", title: fadeBadgeTitle });
+                        }
+
+                        const fadeInHandleLeft =
+                          fadeInPx > 6
+                            ? Math.max(6, Math.min(clipW - 17, fadeInPx - 5.5))
+                            : 6;
+                        const fadeOutHandleRight =
+                          fadeOutPx > 6
+                            ? Math.max(6, Math.min(clipW - 17, fadeOutPx - 5.5))
+                            : 6;
 
                         return (
                           <div
@@ -890,7 +976,8 @@ export default function Timeline({
                             data-id={c.id}
                             className={
                               "clip " +
-                              (selectedIds.includes(c.id) ? "chosen" : "")
+                              (selectedIds.includes(c.id) ? "chosen" : "") +
+                              (isFadeGhost ? " fading" : "")
                             }
                             style={
                               {
@@ -898,7 +985,7 @@ export default function Timeline({
                                   4 + (layout.band.get(c.id) ?? 0) * rowHeight,
                                 height: rowHeight - 8,
                                 bottom: "auto",
-                                left: Math.max(left, 0),
+                                left: visLeft,
                                 width: clipW,
                                 "--accent": t.color,
                               } as CSSProperties
@@ -945,7 +1032,9 @@ export default function Timeline({
                               {clipW >= 54 && badges.length > 0 && (
                                 <span className="clip-badges">
                                   {badges.map((b) => (
-                                    <i key={b}>{b}</i>
+                                    <i key={b.text} title={b.title}>
+                                      {b.text}
+                                    </i>
                                   ))}
                                 </span>
                               )}
@@ -970,6 +1059,111 @@ export default function Timeline({
                                   Math.round(Math.max(0, right - width) * scale),
                               )}
                             />
+                            {(fadeInPx > 0.5 || fadeOutPx > 0.5) && (
+                              <div className="clip-fades" aria-hidden="true">
+                                {fadeInPx > 0.5 && localStart + fadeInPx > 0 && (
+                                  <svg
+                                    className="fade-overlay fade-in"
+                                    data-fade-samples={effFadeIn}
+                                    style={{
+                                      left: localStart,
+                                      width: fadeInPx,
+                                    }}
+                                    viewBox="0 0 100 100"
+                                    preserveAspectRatio="none"
+                                  >
+                                    <path
+                                      className="fade-shade"
+                                      d="M 0 0 L 100 0 Q 32 18 0 100 Z"
+                                    />
+                                    <path
+                                      className="fade-curve"
+                                      d="M 0 100 Q 32 18 100 0"
+                                      vectorEffect="non-scaling-stroke"
+                                    />
+                                  </svg>
+                                )}
+                                {fadeOutPx > 0.5 &&
+                                  localEnd - fadeOutPx < clipW && (
+                                    <svg
+                                      className="fade-overlay fade-out"
+                                      data-fade-samples={effFadeOut}
+                                      style={{
+                                        left: localEnd - fadeOutPx,
+                                        width: fadeOutPx,
+                                      }}
+                                      viewBox="0 0 100 100"
+                                      preserveAspectRatio="none"
+                                    >
+                                      <path
+                                        className="fade-shade"
+                                        d="M 0 0 L 100 0 L 100 100 Q 68 18 0 0 Z"
+                                      />
+                                      <path
+                                        className="fade-curve"
+                                        d="M 0 0 Q 68 18 100 100"
+                                        vectorEffect="non-scaling-stroke"
+                                      />
+                                    </svg>
+                                  )}
+                              </div>
+                            )}
+                            {left >= 0 && clipW >= 28 && (
+                              <b
+                                className={
+                                  "fade-handle in" +
+                                  (effFadeIn > 0 ? " has-fade" : "") +
+                                  (g?.mode === "fadeIn" ? " dragging" : "")
+                                }
+                                style={{ left: fadeInHandleLeft }}
+                                title={
+                                  effFadeIn > 0
+                                    ? `淡入 ${(effFadeIn / RATE).toFixed(2)}s（拖动调整，双击归零）`
+                                    : "向右拖动添加淡入"
+                                }
+                                onPointerDown={(e) => down(e, c, "fadeIn")}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  if (c.fadeIn > 0) {
+                                    void edit([
+                                      {
+                                        type: "clip",
+                                        id: c.id,
+                                        set: { fadeIn: 0 },
+                                      },
+                                    ]);
+                                  }
+                                }}
+                              />
+                            )}
+                            {right <= width && clipW >= 28 && (
+                              <b
+                                className={
+                                  "fade-handle out" +
+                                  (effFadeOut > 0 ? " has-fade" : "") +
+                                  (g?.mode === "fadeOut" ? " dragging" : "")
+                                }
+                                style={{ right: fadeOutHandleRight }}
+                                title={
+                                  effFadeOut > 0
+                                    ? `淡出 ${(effFadeOut / RATE).toFixed(2)}s（拖动调整，双击归零）`
+                                    : "向左拖动添加淡出"
+                                }
+                                onPointerDown={(e) => down(e, c, "fadeOut")}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  if (c.fadeOut > 0) {
+                                    void edit([
+                                      {
+                                        type: "clip",
+                                        id: c.id,
+                                        set: { fadeOut: 0 },
+                                      },
+                                    ]);
+                                  }
+                                }}
+                              />
+                            )}
                             {left >= 0 && clipW >= 20 && (
                               <b
                                 className="handle in"
@@ -1053,8 +1247,11 @@ export default function Timeline({
             top: Math.max(10, ghost.clientY - 30),
           }}
         >
-          {clock(ghost.previewSample)}
-          {ghostTrackObj ? ` · ${ghostTrackObj.name}` : ""}
+          {ghost.mode === "fadeIn"
+            ? `淡入 ${((ghost.fadeValue ?? 0) / RATE).toFixed(2)}s`
+            : ghost.mode === "fadeOut"
+              ? `淡出 ${((ghost.fadeValue ?? 0) / RATE).toFixed(2)}s`
+              : `${clock(ghost.previewSample)}${ghostTrackObj ? ` · ${ghostTrackObj.name}` : ""}`}
         </div>
       )}
       {assetDrop && (

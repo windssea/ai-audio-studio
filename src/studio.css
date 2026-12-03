@@ -1162,13 +1162,83 @@ input[type="range"] {
   max-width: none;
 }
 
+/* Fade-in / fade-out curve visualization & handles */
+.clip-fades {
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.fade-overlay {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.fade-overlay .fade-shade {
+  fill: rgba(11, 15, 20, 0.56);
+}
+
+.fade-overlay .fade-curve {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 45%, #eefaf4);
+  stroke-width: 1.75px;
+  stroke-linecap: round;
+}
+
+.fade-handle {
+  position: absolute;
+  top: 18px;
+  width: 11px;
+  height: 11px;
+  z-index: 4;
+  cursor: ew-resize;
+  opacity: 0;
+  background: color-mix(in srgb, var(--accent) 35%, #e6f7f0);
+  border: 1px solid #141a20;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: opacity 0.12s ease, transform 0.1s ease, background-color 0.1s ease;
+}
+
+.fade-handle.in {
+  border-radius: 2px 2px 6px 2px;
+}
+
+.fade-handle.out {
+  border-radius: 2px 2px 2px 6px;
+}
+
+.fade-handle.has-fade {
+  opacity: 0.72;
+}
+
+.clip:hover .fade-handle,
+.clip.chosen .fade-handle,
+.clip.fading .fade-handle {
+  opacity: 1;
+}
+
+.fade-handle:hover,
+.fade-handle.dragging {
+  background: #ffffff;
+  border-color: var(--mint);
+  transform: scale(1.15);
+}
+
 .clip > .handle {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 6px;
   cursor: ew-resize;
-  z-index: 2;
+  z-index: 3;
 }
 
 .handle:hover {
