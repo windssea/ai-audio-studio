@@ -28,6 +28,125 @@ export interface Asset {
   format: string;
   attribution: Credit;
 }
+export type AsmrPresetId =
+  | "whisper"
+  | "tapping"
+  | "satisfying"
+  | "brushing"
+  | "sleep"
+  | "binaural"
+  | "custom";
+
+export type AsmrTagCategory =
+  | "whisper"
+  | "tapping"
+  | "brushing"
+  | "silence"
+  | "anomaly"
+  | "loopable";
+
+export interface AsmrSpatial {
+  enabled: boolean;
+  azimuth: number;
+  distance: number;
+}
+
+export interface AsmrConfig {
+  enabled: boolean;
+  preset: AsmrPresetId;
+  denoiseDb: number;
+  highpassHz: number;
+  compressionRatio: number;
+  truePeakDb: number;
+  targetLufs: number;
+  crossfadeMs: number;
+  protectBinaural: boolean;
+  preserveSilence: boolean;
+  preserveTransients: boolean;
+  spatial?: AsmrSpatial;
+}
+
+export interface AsmrTag {
+  id: string;
+  category: AsmrTagCategory;
+  start: number;
+  end: number;
+  timelineStart?: number;
+  timelineEnd?: number;
+  confidence: number;
+  needsReview?: boolean;
+  label: string;
+  note: string;
+}
+
+export interface AsmrPreset {
+  id: Exclude<AsmrPresetId, "custom">;
+  name: string;
+  shortName: string;
+  tag: string;
+  summary: string;
+  highlights: string[];
+  config: AsmrConfig;
+}
+
+export interface AsmrCheck {
+  id: string;
+  title: string;
+  status: "pass" | "warn" | "fail";
+  value: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface AsmrAnalysis {
+  project: string;
+  revision: number;
+  clipId: string;
+  clipName: string;
+  mode: "raw" | "processed";
+  metrics: {
+    sampleRate: number;
+    analysisSampleRate: number;
+    channels: number;
+    durationSec: number;
+    rmsDb: number;
+    lufs: number;
+    shortTermMaxDb: number;
+    truePeakDb: number;
+    noiseFloorDb: number;
+    dynamicRangeDb: number;
+    stereoCorrelation: number;
+    channelBalanceDb: number;
+    lowRumbleRatioDb: number;
+  };
+  markers: AsmrTag[];
+  summary: Record<AsmrTagCategory, number>;
+  quality: {
+    status: "pass" | "warn" | "fail";
+    score: number;
+    recommendedPreset: Exclude<AsmrPresetId, "custom">;
+    recommendedReason: string;
+    checks: AsmrCheck[];
+  };
+  disclaimer: string;
+}
+
+export interface AsmrLoopResult {
+  asset: Asset;
+  repeats: number;
+  crossfadeMs: number;
+  durationSec: number;
+  samples: number;
+  seamCheck: {
+    passed: boolean;
+    maxJumpDb: number;
+    rmsDeltaDb: number;
+    seams: number;
+  };
+  document?: Doc;
+  revision?: number;
+}
+
 export interface Clip {
   id: string;
   name: string;
@@ -43,6 +162,8 @@ export interface Clip {
   denoise: boolean;
   normalize: boolean;
   duck: boolean;
+  asmr?: AsmrConfig;
+  asmrTags?: AsmrTag[];
 }
 export interface Doc {
   id: string;

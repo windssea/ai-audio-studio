@@ -8,10 +8,17 @@ type Props = {
   title: string;
   close: () => void;
   short?: boolean;
+  wide?: boolean;
   children: ReactNode;
 };
 
-export function ModalShell({ title, close, short = false, children }: Props) {
+export function ModalShell({
+  title,
+  close,
+  short = false,
+  wide = false,
+  children,
+}: Props) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -90,7 +97,9 @@ export function ModalShell({ title, close, short = false, children }: Props) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={short ? "dialog short" : "dialog"}
+        className={
+          "dialog" + (short ? " short" : "") + (wide ? " wide" : "")
+        }
       >
         <header>
           <h2>{title}</h2>

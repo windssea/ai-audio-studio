@@ -27,7 +27,9 @@ import {
   SlidersHorizontal,
   Maximize2,
   BoxSelect,
+  Sparkles,
 } from "lucide-react";
+import { PRESET_LABELS } from "./AsmrDialog";
 import {
   Clip,
   Doc,
@@ -66,6 +68,7 @@ type Props = {
   edit: (ops: Op[], rev?: number) => Promise<void>;
   inspect: () => void;
   insertGap: () => void;
+  openAsmr: () => void;
   add: (asset: string, track: string, start: number) => void;
   loop: [number, number] | null;
   onClipContextMenu: (
@@ -175,6 +178,7 @@ export default function Timeline({
   edit,
   inspect,
   insertGap,
+  openAsmr,
   add,
   loop,
   onClipContextMenu,
@@ -653,6 +657,19 @@ export default function Timeline({
           <BetweenHorizontalStart size={15} aria-hidden="true" />
           插入空白…
         </button>
+        <button
+          type="button"
+          className={
+            "asmr-tool" + (primary?.asmr?.enabled ? " active" : "")
+          }
+          title="打开 ASMR 专属优化、预设与触发音分析面板"
+          aria-label="ASMR 优化"
+          onClick={openAsmr}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span className="asmr-tool-full">ASMR 优化</span>
+          <span className="asmr-tool-short">ASMR</span>
+        </button>
         {tool(
           "片段属性",
           SlidersHorizontal,
@@ -945,7 +962,20 @@ export default function Timeline({
                           );
                         const fadeBadgeTitle = fadeTitleParts.join(" · ");
 
-                        const badges: { text: string; title?: string }[] = [];
+                        const badges: {
+                          text: string;
+                          title?: string;
+                          cls?: string;
+                        }[] = [];
+                        if (c.asmr?.enabled) {
+                          const pName =
+                            PRESET_LABELS[c.asmr.preset] ?? c.asmr.preset;
+                          badges.push({
+                            text: "ASMR",
+                            cls: "badge-asmr",
+                            title: `ASMR 优化已启用（${pName} · 降噪 ${c.asmr.denoiseDb}dB · 高通 ${c.asmr.highpassHz}Hz · ${c.asmr.targetLufs} LUFS · ${c.asmr.truePeakDb} dBTP）`,
+                          });
+                        }
                         if (c.gain !== 0) {
                           badges.push({
                             text: `${c.gain > 0 ? "+" : ""}${Number(c.gain.toFixed(1))}dB`,
@@ -1032,7 +1062,11 @@ export default function Timeline({
                               {clipW >= 54 && badges.length > 0 && (
                                 <span className="clip-badges">
                                   {badges.map((b) => (
-                                    <i key={b.text} title={b.title}>
+                                    <i
+                                      key={b.text}
+                                      className={b.cls}
+                                      title={b.title}
+                                    >
                                       {b.text}
                                     </i>
                                   ))}
@@ -1059,6 +1093,66 @@ export default function Timeline({
                                   Math.round(Math.max(0, right - width) * scale),
                               )}
                             />
+                            {c.asmrTags && c.asmrTags.length > 0 && (
+                              <div
+                                className="clip-asmr-tags"
+                                data-asmr-tags-clip={c.id}
+                              >
+                                {c.asmrTags.map((tag) => {
+                                  const rawStart =
+                                    c.start +
+                                    Math.round(tag.start * RATE) -
+                                    c.sourceIn;
+                                  const rawEnd =
+                                    c.start +
+                                    Math.round(tag.end * RATE) -
+                                    c.sourceIn;
+                                  const clampedStart = Math.max(
+                                    c.start,
+                                    rawStart,
+                                  );
+                                  const clampedEnd = Math.min(end(c), rawEnd);
+                                  if (clampedEnd <= clampedStart) return null;
+                                  const moveDx =
+                                    g && !isFadeGhost && g.mode === "move"
+                                      ? g.dx
+                                      : 0;
+                                  const tLeft =
+                                    (clampedStart + moveDx - off) / scale -
+                                    visLeft;
+                                  const tRight =
+                                    (clampedEnd + moveDx - off) / scale -
+                                    visLeft;
+                                  const segL = Math.max(0, tLeft);
+                                  const segR = Math.min(clipW, tRight);
+                                  if (segR <= segL) return null;
+                                  const segW = Math.max(4, segR - segL);
+                                  const confPct = Math.round(
+                                    tag.confidence * 100,
+                                  );
+                                  const tip = `${tag.label} · 置信度 ${confPct}%${tag.needsReview ? "（建议人工复核）" : ""}${tag.note ? " · " + tag.note : ""}（点击定位播放头）`;
+                                  return (
+                                    <span
+                                      key={tag.id}
+                                      role="button"
+                                      tabIndex={-1}
+                                      data-asmr-tag={tag.category}
+                                      className={
+                                        "asmr-tag-bar cat-" + tag.category
+                                      }
+                                      style={{ left: segL, width: segW }}
+                                      title={tip}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        choose([c.id], c.id);
+                                        seek(clampedStart);
+                                      }}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            )}
                             {(fadeInPx > 0.5 || fadeOutPx > 0.5) && (
                               <div className="clip-fades" aria-hidden="true">
                                 {fadeInPx > 0.5 && localStart + fadeInPx > 0 && (

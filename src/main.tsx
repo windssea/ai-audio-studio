@@ -36,6 +36,7 @@ import {
   BetweenHorizontalStart,
   Maximize2,
   RotateCcw,
+  Sparkles,
 } from "lucide-react";
 import {
   Asset,
@@ -53,6 +54,7 @@ import {
   parseTimeToSamples,
 } from "./types";
 import { Dialogs } from "./Dialogs";
+import { AsmrDialog } from "./AsmrDialog";
 import Timeline from "./Timeline";
 import { Transport } from "./player";
 import { TrackDialog, roles as trackRoles } from "./TrackDialog";
@@ -395,6 +397,8 @@ function App() {
         denoise: c.denoise,
         normalize: c.normalize,
         duck: targetTrack?.role === "bgm" ? c.duck : false,
+        ...(c.asmr ? { asmr: c.asmr } : {}),
+        ...(c.asmrTags ? { asmrTags: c.asmrTags } : {}),
       };
       return op;
     });
@@ -623,6 +627,14 @@ function App() {
         disabled: !isSingle,
         disabledReason: !isSingle ? "仅支持单选" : undefined,
         action: () => Modal("inspect"),
+      },
+      {
+        id: "clip-asmr",
+        label: "ASMR 优化与触发音分析…",
+        icon: <Sparkles size={13} />,
+        disabled: !isSingle,
+        disabledReason: !isSingle ? "仅支持单选" : undefined,
+        action: () => Modal("asmr"),
       },
       {
         id: "clip-clear-fades",
@@ -1293,6 +1305,7 @@ function App() {
             edit={edit}
             inspect={() => Modal("inspect")}
             insertGap={() => openGapAt(pos, null)}
+            openAsmr={() => Modal("asmr")}
             loop={bounds}
             add={(asset, track, start) =>
               void edit([{ type: "add", asset, track, start }])
@@ -1436,7 +1449,21 @@ function App() {
         </ModalShell>
       )}
 
-      {dialog && (
+      {dialog === "asmr" && (
+        <AsmrDialog
+          doc={doc}
+          clip={clip}
+          close={() => Modal("")}
+          edit={commit}
+          refresh={refresh}
+          applyDoc={apply}
+          selectClip={(id) => choose(id ? [id] : [], id)}
+          seek={seek}
+          notify={note}
+        />
+      )}
+
+      {dialog && dialog !== "asmr" && (
         <Dialogs
           position={pos}
           key={dialog + ":" + (gapTrackId ?? "all")}

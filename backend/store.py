@@ -206,6 +206,10 @@ def split_clip(c, at):
         c["sourceIn"], c["sourceOut"], c["fadeIn"], c["fadeOut"]
     ]
     right = {**c, "id": uid(), "start": at, "sourceIn": cut, "envelope": list(env)}
+    if "asmr" in c and c["asmr"] is not None:
+        right["asmr"] = copy.deepcopy(c["asmr"])
+    if "asmrTags" in c and c["asmrTags"] is not None:
+        right["asmrTags"] = copy.deepcopy(c["asmrTags"])
     c.update(sourceOut=cut, envelope=list(env))
     return right
 
@@ -345,11 +349,13 @@ def modify(doc, op):
             "denoise",
             "normalize",
             "duck",
+            "asmr",
+            "asmrTags",
         }
         if op.keys() - adjustable - {"type", "asset", "track", "start"}:
             raise ValueError("添加片段包含未知参数")
         for k in adjustable:
-            if k in op:
+            if k in op and op[k] is not None:
                 c[k] = op[k]
         doc["clips"].append(c)
         validate_clip(doc, c)
@@ -391,6 +397,8 @@ def modify(doc, op):
             "denoise",
             "duck",
             "normalize",
+            "asmr",
+            "asmrTags",
         }
         target = c
     else:
@@ -412,6 +420,10 @@ def modify(doc, op):
             raise ValueError("片段名称无效")
     target.update(changes)
     if kind == "clip":
+        if "asmr" in changes and changes["asmr"] is None:
+            target.pop("asmr", None)
+        if "asmrTags" in changes and changes["asmrTags"] is None:
+            target.pop("asmrTags", None)
         if changes.keys() & {"sourceIn", "sourceOut", "fadeIn", "fadeOut"}:
             target.pop("envelope", None)
         validate_clip(doc, target)
@@ -438,6 +450,22 @@ def validate_clip(doc, c):
     track = item(doc["tracks"], c["track"])
     if c["duck"] and track["role"] != "bgm":
         raise ValueError("自动闪避适用于 BGM 轨")
+    if "asmr" in c:
+        from .asmr import validate_asmr_config
+
+        validated = validate_asmr_config(c["asmr"])
+        if validated is None:
+            c.pop("asmr", None)
+        else:
+            c["asmr"] = validated
+    if "asmrTags" in c:
+        from .asmr import validate_asmr_tags
+
+        validated_tags = validate_asmr_tags(c["asmrTags"])
+        if validated_tags is None:
+            c.pop("asmrTags", None)
+        else:
+            c["asmrTags"] = validated_tags
 
 
 def end(c):

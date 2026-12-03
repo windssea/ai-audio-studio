@@ -100,10 +100,16 @@ def segment(doc, c, start, stop, track, raw):
     src = c["sourceIn"] + start - c["start"]
     count = stop - start
     p = source(doc, c) if raw else processed(doc, c)
+    offset = 0
+    if not raw and c.get("asmr") and c["asmr"].get("enabled"):
+        from .asmr import processed_asmr_file
+
+        p, offset = processed_asmr_file(doc, c, p)
+    local_src = max(0, src - offset)
     # Start resampling on a whole-second boundary. Preroll provides decoder/FIR
     # history and keeps arbitrary seek points on the same 48 kHz sample grid.
-    seek = max(0, (src - RATE // 8) // RATE)
-    skip = src - seek * RATE
+    seek = max(0, (local_src - RATE // 8) // RATE)
+    skip = local_src - seek * RATE
     filt = f"aresample={RATE},atrim=start_sample={skip}:end_sample={skip + count},asetpts=PTS-STARTPTS"
     data = run(
         FF

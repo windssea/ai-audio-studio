@@ -156,11 +156,20 @@ def map_transcript(doc, clip_id, transcript):
     }
 
 
+def _parse_bool(value):
+    low = str(value).strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    raise argparse.ArgumentTypeError("expected true or false")
+
+
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url", default="http://127.0.0.1:17861")
     sub = p.add_subparsers(required=True, dest="command")
-    for base in ["projects", "skills", "assets"]:
+    for base in ["projects", "skills", "assets", "asmr-presets"]:
         sub.add_parser(base)
     register = sub.add_parser("import-asset", help="Register a local audio file by reference")
     register.add_argument("path", type=Path)
@@ -277,6 +286,68 @@ def arguments():
             )
     job = sub.add_parser("job")
     job.add_argument("id")
+
+    asmr_an = sub.add_parser(
+        "asmr-analyze",
+        help="Analyze a clip for ASMR metrics, trigger markers, and quality checks",
+    )
+    asmr_an.add_argument("project")
+    asmr_an.add_argument("clip", nargs="?", help="Optional clip ID (defaults to first audio clip)")
+    asmr_an.add_argument("--mode", default="raw", choices=["raw", "processed"])
+    asmr_an.add_argument(
+        "--apply-tags",
+        action="store_true",
+        help="Commit detected markers onto the clip's asmrTags (requires --revision)",
+    )
+    asmr_an.add_argument("--revision", type=int)
+
+    asmr_q = sub.add_parser(
+        "asmr-quality",
+        help="Run ASMR quality check on a clip (auto inspects processed audio if enabled)",
+    )
+    asmr_q.add_argument("project")
+    asmr_q.add_argument("clip", nargs="?")
+    asmr_q.add_argument("--mode", default="auto", choices=["auto", "raw", "processed"])
+
+    asmr_ap = sub.add_parser(
+        "asmr-apply",
+        help="Apply an ASMR preset and/or parameter overrides to a clip non-destructively",
+    )
+    asmr_ap.add_argument("project")
+    asmr_ap.add_argument("clip")
+    asmr_ap.add_argument("--revision", type=int, required=True)
+    asmr_ap.add_argument(
+        "--preset",
+        choices=["whisper", "tapping", "satisfying", "brushing", "sleep", "binaural", "custom"],
+    )
+    asmr_ap.add_argument("--denoise-db", type=float)
+    asmr_ap.add_argument("--highpass-hz", type=float)
+    asmr_ap.add_argument("--compression-ratio", type=float)
+    asmr_ap.add_argument("--true-peak-db", type=float)
+    asmr_ap.add_argument("--target-lufs", type=float)
+    asmr_ap.add_argument("--crossfade-ms", type=int)
+    asmr_ap.add_argument("--protect-binaural", type=_parse_bool)
+    asmr_ap.add_argument("--preserve-silence", type=_parse_bool)
+    asmr_ap.add_argument("--preserve-transients", type=_parse_bool)
+    asmr_ap.add_argument("--spatial-enabled", type=_parse_bool)
+    asmr_ap.add_argument("--azimuth", type=float)
+    asmr_ap.add_argument("--distance", type=float)
+    asmr_ap.add_argument("--disable", action="store_true", help="Disable ASMR optimization on clip")
+    asmr_ap.add_argument("--clear", action="store_true", help="Remove ASMR config from clip")
+
+    asmr_lp = sub.add_parser(
+        "asmr-loop",
+        help="Generate a click-free equal-power crossfaded seamless loop WAV from a clip",
+    )
+    asmr_lp.add_argument("project")
+    asmr_lp.add_argument("clip")
+    asmr_lp.add_argument("--repeats", type=int, default=3)
+    asmr_lp.add_argument("--crossfade-ms", type=int, default=150)
+    asmr_lp.add_argument("--no-apply-asmr", action="store_true")
+    asmr_lp.add_argument("--add-to-timeline", action="store_true")
+    asmr_lp.add_argument("--track")
+    asmr_lp.add_argument("--revision", type=int)
+
     return p.parse_args()
 
 
@@ -292,6 +363,8 @@ def execute(args):
             if skill.parent.name not in info["skills"]
         }
         return info
+    if cmd == "asmr-presets":
+        return call(base + "/asmr/presets")
     if cmd in ("projects", "assets"):
         return call(base + "/" + cmd)
     if cmd == "import-asset":
@@ -311,6 +384,103 @@ def execute(args):
     url = base + "/projects/" + args.project
     if cmd == "read":
         return call(url)
+    if cmd == "asmr-analyze":
+        payload = {"mode": args.mode}
+        if args.clip:
+            payload["clipId"] = args.clip
+        if args.revision is not None:
+            payload["revision"] = args.revision
+        report = call(url + "/asmr/analyze", payload)
+        if args.apply_tags:
+            if args.revision is None:
+                raise ValueError("--apply-tags requires --revision")
+            ops = [
+                {
+                    "type": "clip",
+                    "id": report["clipId"],
+                    "set": {"asmrTags": report["markers"]},
+                }
+            ]
+            updated = call(
+                url + "/skills/audio-editor",
+                {"revision": args.revision, "action": "edit", "ops": ops},
+            )
+            report["appliedTags"] = True
+            report["revision"] = updated["revision"]
+            report["document"] = updated
+        return report
+    if cmd == "asmr-quality":
+        payload = {"mode": args.mode}
+        if args.clip:
+            payload["clipId"] = args.clip
+        return call(url + "/asmr/quality", payload)
+    if cmd == "asmr-loop":
+        payload = {
+            "clipId": args.clip,
+            "repeats": args.repeats,
+            "crossfadeMs": args.crossfade_ms,
+            "applyAsmr": not args.no_apply_asmr,
+            "addToTimeline": bool(args.add_to_timeline),
+        }
+        if args.track:
+            payload["track"] = args.track
+        if args.revision is not None:
+            payload["revision"] = args.revision
+        elif args.add_to_timeline:
+            raise ValueError("--add-to-timeline requires --revision")
+        return call(url + "/asmr/loop", payload)
+    if cmd == "asmr-apply":
+        if args.clear:
+            ops = [{"type": "clip", "id": args.clip, "set": {"asmr": None}}]
+        else:
+            preset_list = call(base + "/asmr/presets")["presets"]
+            preset_map = {p["id"]: p["config"] for p in preset_list}
+            if args.preset and args.preset in preset_map:
+                cfg = dict(preset_map[args.preset])
+                cfg["spatial"] = dict(cfg.get("spatial") or {"enabled": False, "azimuth": 0, "distance": 1.0})
+            else:
+                cur_doc = call(url)
+                cur_clip = next((c for c in cur_doc["clips"] if c["id"] == args.clip), None)
+                if cur_clip is None:
+                    raise ValueError("Clip ID does not exist in this project")
+                existing = cur_clip.get("asmr") or preset_map["whisper"]
+                cfg = dict(existing)
+                cfg["spatial"] = dict(existing.get("spatial") or {"enabled": False, "azimuth": 0, "distance": 1.0})
+                if args.preset:
+                    cfg["preset"] = args.preset
+            cfg["enabled"] = not args.disable
+            overrides = {
+                "denoiseDb": args.denoise_db,
+                "highpassHz": args.highpass_hz,
+                "compressionRatio": args.compression_ratio,
+                "truePeakDb": args.true_peak_db,
+                "targetLufs": args.target_lufs,
+                "crossfadeMs": args.crossfade_ms,
+                "protectBinaural": args.protect_binaural,
+                "preserveSilence": args.preserve_silence,
+                "preserveTransients": args.preserve_transients,
+            }
+            for k, v in overrides.items():
+                if v is not None:
+                    cfg[k] = v
+            if args.spatial_enabled is not None:
+                cfg["spatial"]["enabled"] = args.spatial_enabled
+            if args.azimuth is not None:
+                cfg["spatial"]["azimuth"] = args.azimuth
+            if args.distance is not None:
+                cfg["spatial"]["distance"] = args.distance
+            ops = [{"type": "clip", "id": args.clip, "set": {"asmr": cfg}}]
+        updated = call(
+            url + "/skills/audio-editor",
+            {"revision": args.revision, "action": "edit", "ops": ops},
+        )
+        return {
+            "ok": True,
+            "project": updated["id"],
+            "revision": updated["revision"],
+            "ops": ops,
+            "document": updated,
+        }
     if cmd == "map-transcript":
         doc = call(url)
         transcript = input_json(args.transcript)

@@ -6,7 +6,7 @@
 
 > 克隆 https://github.com/windssea/ai-audio-studio ，按 README 和 AGENTS.md 在本机初始化。台本在〈台本路径〉，原录音和可用分轨在〈素材目录〉，交付到〈输出目录〉。先盘点素材、按台本建立对白粗剪，再处理环境、拟音与配乐。保留自然句尾和呼吸，输出可继续编辑的工程、母带和来源清单；把还需要我听审的地方列出时间码。
 
-仓库提供十个 Codex 项目级 Skill。克隆后在仓库根目录启动 Codex，即可用 `$whisperx` 对齐对白，或用 `$deepfilternet` 生成降噪分轨。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
+仓库提供十二个 Codex 项目级 Skill（在原有十个对白/后期/工作台 Skill 基础上新增 `asmr-audio-optimizer` 与 `asmr-foley-designer`）。克隆后在仓库根目录启动 Codex，即可用 `$whisperx` 对齐对白、`$deepfilternet` 生成降噪分轨，或用 `$asmr-audio-optimizer` / `$asmr-foley-designer` 进行 ASMR 专属优化与拟音编排。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
 
 ## 专业剪辑首选方案
 
@@ -239,6 +239,45 @@ if ($LASTEXITCODE -ne 0) { throw $gap.message }
 .\studio.cmd undo $projectId --revision $gap.revision
 ```
 
+## ASMR 专属优化
+
+AI Audio Studio 内置独立于普通口播/播客后期的 **ASMR 专属音频优化系统**，严格遵守 ASMR 核心原则：**不默认删除静音、不移除呼吸声、禁用强噪声门、默认保护原始立体声/双耳相位（绝不无条件单声道化或对真实双耳录音重复叠加 HRTF）**。所有参数与触发音标记非破坏性写入 `timeline.json`，完整支持 `Ctrl+Z` 单步撤销与「工程混音 / 片段原声」A/B 对比试听。
+
+### 可视化优化面板与时间轴标记
+
+- **快速打开**：点击多轨时间轴工具栏的 **「ASMR 优化」** 按钮，或在片段上右键选择 **「ASMR 优化与触发音分析…」** 打开可随时收起的独立弹窗（不挤压时间轴编辑空间）。
+- **六套 ASMR 预设（建议起点，非强制标准）**：
+  - **耳语型（`whisper`）**：轻度降噪 3 dB、高通 45 Hz、压缩 1.3:1、动态柔化齿音、真峰值 -3 dBTP、响度 -23 LUFS、交叉淡化 120 ms。
+  - **敲击型（`tapping`）**：降噪 2 dB、高通 40 Hz、慢启动压缩 1.2:1 保护清脆瞬态、真峰值 -3 dBTP、响度 -22 LUFS、交叉淡化 40 ms。
+  - **解压型（`satisfying`）**：降噪 2 dB、高通 35 Hz、温和微细节增强、压缩 1.4:1、真峰值 -2 dBTP、响度 -21 LUFS、交叉淡化 60 ms。
+  - **摩擦型（`brushing`）**：极轻降噪 1 dB（禁用强门限）、高通 55 Hz 减低频震动、压缩 1.1:1、真峰值 -3 dBTP、响度 -24 LUFS、交叉淡化 200 ms。
+  - **助眠型（`sleep`）**：降噪 4 dB、高通 40 Hz、压缩 1.5:1 平滑防突发高音量、真峰值 -4 dBTP、响度 -26 LUFS、交叉淡化 400 ms。
+  - **双耳型（`binaural`）**：降噪 2 dB、高通 35 Hz、压缩 1.1:1、严格立体声联动保相位、真峰值 -3 dBTP、响度 -23 LUFS、交叉淡化 150 ms；可选方位角（`-90°..+90°`）与距离（`0.5..3.0 m`），已有真实双耳录音默认关闭重复空间化。
+- **参数配置器**：支持降噪幅度（0–12 dB）、高通滤波（20–120 Hz）、动态压缩比（1.0–3.0:1）、真峰值目标（-8 至 -1 dBTP）、整体响度目标（-32 至 -14 LUFS）、剪辑交叉淡化（0–1000 ms）以及「保护原始双耳立体声 / 保留自然停顿与留白 / 保护有效瞬态与触发音」三大保护开关，并支持一键复制配置 JSON。
+- **触发音分析、质检与无缝循环**：一键分析片段采样率、声道、LUFS、True Peak、噪声底、双耳声道相关性与质量检查建议，检出 **耳语（青蓝）/ 敲击（琥珀）/ 摩擦（翠绿）/ 异常尖峰（警示红）/ 可循环（淡紫）/ 留白** 标记并写入时间轴显示；单击时间轴上的彩色标记（特别是红色异常点）即可快速定位播放头试听。还支持按指定交叉淡化时长生成无咔哒声的等功率无缝循环 WAV 素材。
+
+### ASMR 项目级 Skill 与 CLI 用法
+
+| Skill | 适用场景 | 入口 |
+| --- | --- | --- |
+| [asmr-audio-optimizer](.agents/skills/asmr-audio-optimizer/SKILL.md) | ASMR 录音信号分析、触发音/异常分段检测、六套预设与八大模块非破坏性优化、无缝循环与质检闭环 | `.agents/skills/asmr-audio-optimizer/SKILL.md` |
+| [asmr-foley-designer](.agents/skills/asmr-foley-designer/SKILL.md) | 场景类 ASMR 与 AI 视频配声（水果/玻璃切割、史莱姆、微缩美食）：材质拆解、三层多轨拟音分层、寻源署名与精修交接 | `.agents/skills/asmr-foley-designer/SKILL.md` |
+
+```powershell
+# 查看 6 套 ASMR 预设
+.\studio.cmd asmr-presets
+
+# 对片段执行信号分析并将触发音/异常标记写入时间轴
+$an = .\studio.cmd asmr-analyze $projectId $clipId --apply-tags --revision $doc.revision | ConvertFrom-Json
+
+# 应用预设（可叠加参数微调）并复核质量
+$opt = .\studio.cmd asmr-apply $projectId $clipId --revision $an.revision --preset whisper --true-peak-db -3 | ConvertFrom-Json
+.\studio.cmd asmr-quality $projectId $clipId --mode auto
+
+# 生成等功率交叉淡化无缝循环素材并入轨
+.\studio.cmd asmr-loop $projectId $clipId --repeats 3 --crossfade-ms 150 --add-to-timeline --revision $opt.revision
+```
+
 ## 在同一工程继续编排
 
 例如，为刚才的对白草稿加入一条已录好的环境音。工程 ID 可从上一步输出的 `projectId` 或 `.\studio.cmd projects` 获得。先引用真实文件，再用接口返回的素材 ID 和轨道 ID 编排。下例从零点铺环境音，到对白结尾或素材结尾为止。实际节目应按场景决定起止与音量。
@@ -272,6 +311,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 插入空白（全轨或单轨） | `insert-gap 工程ID --at 12.5 --seconds 0.25 [--track 音轨ID] --revision 版本`，等价操作为 `{"type":"insert-gap","at":600000,"duration":12000}`（单轨时加 `"track":"音轨ID"`） |
 | 音轨管理 | `track-add 工程ID --role ambience --name 雨声 --revision 版本`；track-rename、track-move（从零计数的 --index）、track-delete 均接收音轨 ID |
 | 调整混音 | `gain` 支持 --db 绝对值、--delta 相对值；track 操作的 set 接受 muted、solo、gain、pan、name |
+| ASMR 专属优化 | `asmr-presets`、`asmr-analyze 工程ID 片段ID [--apply-tags --revision 版本]`、`asmr-apply 工程ID 片段ID --preset 预设 --revision 版本`、`asmr-quality 工程ID 片段ID`、`asmr-loop 工程ID 片段ID --repeats 3 --crossfade-ms 150` |
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |
 | 历史与输出 | `undo/redo 工程ID --revision 版本`；`render 工程ID 格式 --revision 版本 --wait`；`job 任务ID` |
 
@@ -296,6 +336,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 裁切、后期增益和素材署名 | `.\.venv\Scripts\python.exe -B tests/verify_external_skills.py`，需 Node.js、FFmpeg、ffprobe。 |
 | WhisperX 时码映射、衍生素材换源与撤销 | `.\.venv\Scripts\python.exe -B tests/verify_speech_bridge.py`，自动启动和关闭临时服务，以带已知时码的测试 JSON 核对时间轴。 |
 | DeepFilterNet3 离线推理、静音和片尾 | 先用其入口执行 `setup`，再运行 `.\.venv\Scripts\python.exe -B tests/verify_deepfilternet.py`。自定义缓存可传 `--cache-dir <目录>`。 |
+| ASMR 分析、预设渲染、无缝循环与界面验收 | `.\.venv\Scripts\python.exe -B tests/verify_asmr.py`，隔离 `STUDIO_HOME` 与临时端口自动验证后端 DSP、CLI 与 Playwright 浏览器交互。 |
 
 三个脚本都使用临时工程或素材。要复测 WhisperX 的实际识别和强制对齐，按[中文对白示例](#用-whisperx-对台词用-deepfilternet-处理对白)使用整段原录音并读回输出 JSON。下面是工作台的完整回归。
 

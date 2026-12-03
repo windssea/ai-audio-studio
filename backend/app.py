@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import demo, media, render, services
+from . import asmr, demo, media, render, services
 from .store import (
     LOCK,
     RATE,
@@ -105,7 +105,102 @@ def capabilities():
             "undo",
             "redo",
         ],
+        "asmr": {
+            "presets": [p["id"] for p in asmr.ASMR_PRESETS],
+            "endpoints": [
+                "/api/asmr/presets",
+                "/api/projects/{pid}/asmr/analyze",
+                "/api/projects/{pid}/asmr/quality",
+                "/api/projects/{pid}/asmr/loop",
+            ],
+        },
     }
+
+
+@app.get("/api/asmr/presets")
+def asmr_presets():
+    return {"presets": asmr.ASMR_PRESETS}
+
+
+@app.post("/api/projects/{pid}/asmr/analyze")
+async def asmr_analyze(pid: str, body: dict):
+    d = read(pid)
+    if body.get("revision") is not None:
+        check(d, body["revision"])
+    clip_id = body.get("clipId")
+    if not clip_id:
+        audio_clip = next(
+            (c for c in d["clips"] if d["assets"][c["asset"]].get("audio")), None
+        )
+        if not audio_clip:
+            raise ValueError("工程中没有可分析的音频片段")
+        clip_id = audio_clip["id"]
+    mode = body.get("mode", "raw")
+    if mode not in ("raw", "processed"):
+        raise ValueError("mode 须为 raw 或 processed")
+    return await run_in_threadpool(asmr.analyze_asmr_clip, d, clip_id, mode)
+
+
+@app.post("/api/projects/{pid}/asmr/quality")
+async def asmr_quality(pid: str, body: dict):
+    d = read(pid)
+    if body.get("revision") is not None:
+        check(d, body["revision"])
+    clip_id = body.get("clipId")
+    if not clip_id:
+        audio_clip = next(
+            (c for c in d["clips"] if d["assets"][c["asset"]].get("audio")), None
+        )
+        if not audio_clip:
+            raise ValueError("工程中没有可质检的音频片段")
+        clip_id = audio_clip["id"]
+    c = next((x for x in d["clips"] if x["id"] == clip_id), None)
+    if not c:
+        raise ValueError("片段不存在")
+    mode = body.get("mode", "auto")
+    if mode == "auto":
+        mode = "processed" if (c.get("asmr") and c["asmr"].get("enabled")) else "raw"
+    if mode not in ("raw", "processed"):
+        raise ValueError("mode 须为 auto、raw 或 processed")
+    return await run_in_threadpool(asmr.analyze_asmr_clip, d, clip_id, mode)
+
+
+@app.post("/api/projects/{pid}/asmr/loop")
+async def asmr_loop(pid: str, body: dict):
+    d = read(pid)
+    add_to_timeline = bool(body.get("addToTimeline", False))
+    if add_to_timeline or body.get("revision") is not None:
+        check(d, body.get("revision"))
+    clip_id = body.get("clipId")
+    if not clip_id:
+        raise ValueError("请指定 clipId")
+    c = next((x for x in d["clips"] if x["id"] == clip_id), None)
+    if not c:
+        raise ValueError("片段不存在")
+    repeats = body.get("repeats", 3)
+    crossfade_ms = body.get("crossfadeMs", 150)
+    apply_asmr = bool(body.get("applyAsmr", True))
+    result = await run_in_threadpool(
+        asmr.create_asmr_loop_asset, d, clip_id, repeats, crossfade_ms, apply_asmr
+    )
+    if add_to_timeline:
+        from .store import end as clip_end
+
+        track_id = body.get("track") or c["track"]
+        start_sample = body.get("start")
+        if start_sample is None:
+            start_sample = clip_end(c)
+        op = {
+            "type": "add",
+            "asset": result["asset"]["id"],
+            "track": track_id,
+            "start": int(start_sample),
+            "name": result["asset"]["name"],
+        }
+        updated = await edit(pid, d["revision"], [op], "ASMR 无缝循环")
+        result["document"] = updated
+        result["revision"] = updated["revision"]
+    return result
 
 
 @app.get("/api/projects")
