@@ -116,10 +116,14 @@ function App() {
   }
 
   function stopAudition() {
-    if (auditionAudio.current) {
-      auditionAudio.current.pause();
-      auditionAudio.current.src = "";
-      auditionAudio.current = null;
+    const prev = auditionAudio.current;
+    auditionAudio.current = null;
+    if (prev) {
+      prev.onended = null;
+      prev.onerror = null;
+      prev.pause();
+      prev.removeAttribute("src");
+      prev.load();
     }
     setAuditionId(null);
   }
@@ -140,17 +144,21 @@ function App() {
       }
     };
     audio.onerror = () => {
-      if (auditionAudio.current === audio) {
-        auditionAudio.current = null;
-        setAuditionId(null);
-      }
+      if (auditionAudio.current !== audio) return;
+      auditionAudio.current = null;
+      setAuditionId(null);
       note("试听失败：" + a.name);
     };
     void audio.play().catch((err) => {
-      if (auditionAudio.current === audio) {
-        auditionAudio.current = null;
-        setAuditionId(null);
+      if (auditionAudio.current !== audio) return;
+      if (
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err as { name?: string } | null)?.name === "AbortError"
+      ) {
+        return;
       }
+      auditionAudio.current = null;
+      setAuditionId(null);
       note("试听失败：" + String(err));
     });
   }
@@ -328,7 +336,7 @@ function App() {
     if (!doc) return;
     try {
       const d = await api<Doc>("/api/projects/" + doc.id + "/ops", {
-        revision: rev ?? doc.revision,
+        revision: rev ?? live.current?.revision ?? doc.revision,
         ops,
       });
       if (live.current?.id === d.id) apply(d);
@@ -403,7 +411,7 @@ function App() {
     const beforeIds = new Set(doc.clips.map((c) => c.id));
     try {
       const next = await api<Doc>("/api/projects/" + doc.id + "/ops", {
-        revision: doc.revision,
+        revision: live.current?.revision ?? doc.revision,
         ops,
       });
       if (live.current?.id === next.id) apply(next);
