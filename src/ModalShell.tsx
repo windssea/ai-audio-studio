@@ -4,6 +4,16 @@ import { X } from "lucide-react";
 const FOCUSABLE =
   'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+let menuReturnFocus: HTMLElement | null = null;
+export function setMenuReturnFocus(el: HTMLElement | null) {
+  menuReturnFocus = el;
+}
+export function consumeMenuReturnFocus(): HTMLElement | null {
+  const target = menuReturnFocus;
+  menuReturnFocus = null;
+  return target;
+}
+
 type Props = {
   title: string;
   close: () => void;
@@ -24,7 +34,14 @@ export function ModalShell({
   closeRef.current = close;
 
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
+    const rawPrevious = document.activeElement as HTMLElement | null;
+    const fromMenu =
+      !rawPrevious ||
+      rawPrevious === document.body ||
+      !!rawPrevious.closest(".ctx-menu");
+    const savedMenuFocus = consumeMenuReturnFocus();
+    const previous =
+      fromMenu && savedMenuFocus ? savedMenuFocus : rawPrevious;
     const el = dialogRef.current;
     if (el) {
       const explicit = el.querySelector<HTMLElement>("[data-autofocus], [autofocus]");

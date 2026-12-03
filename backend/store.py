@@ -244,6 +244,148 @@ def insert_gap(doc, at, length, track=None):
     doc["clips"] = clips
 
 
+def effective_fades(c):
+    clip_dur = max(0, c["sourceOut"] - c["sourceIn"])
+    env = c.get("envelope")
+    if not env:
+        return min(clip_dur, max(0, c["fadeIn"])), min(clip_dur, max(0, c["fadeOut"]))
+    first, last, fi, fo = env
+    fade_in_end = first + max(0, fi)
+    fade_out_start = last - max(0, fo)
+    eff_in = (
+        max(0, min(c["sourceOut"], fade_in_end) - c["sourceIn"])
+        if fi > 0 and c["sourceIn"] < fade_in_end
+        else 0
+    )
+    eff_out = (
+        max(0, c["sourceOut"] - max(c["sourceIn"], fade_out_start))
+        if fo > 0 and c["sourceOut"] > fade_out_start
+        else 0
+    )
+    return min(clip_dur, int(eff_in)), min(clip_dur, int(eff_out))
+
+
+def clamp_fades(fi, fo, dur):
+    dur = max(0, int(dur))
+    fi = max(0, int(fi))
+    fo = max(0, int(fo))
+    if fi + fo <= dur:
+        return fi, fo
+    if dur <= 0:
+        return 0, 0
+    total = fi + fo
+    next_in = (fi * dur) // total
+    next_out = min(fo, dur - next_in)
+    return next_in, next_out
+
+
+def merge_intervals(spans):
+    merged = []
+    for a, b in sorted(spans):
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def shift_for_intervals(pos, intervals):
+    shift = 0
+    for a, b in intervals:
+        if pos >= b:
+            shift += b - a
+        elif pos > a:
+            shift += pos - a
+    return shift
+
+
+def ripple_delete(doc, ids, track=None, scope=None):
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(i, str) for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError("波纹删除需要不同的片段 ID 列表")
+    if scope is not None and scope not in ("all", "track"):
+        raise ValueError("波纹删除作用范围须为 all 或 track")
+    target_track = None
+    if track is not None:
+        if not isinstance(track, str) or not track.strip():
+            raise ValueError("音轨 ID 无效")
+        target_track = item(doc["tracks"], track)["id"]
+    removed = [item(doc["clips"], ident) for ident in ids]
+    removed_set = set(ids)
+    remaining = [c for c in doc["clips"] if c["id"] not in removed_set]
+
+    if target_track is not None:
+        track_removed = [c for c in removed if c["track"] == target_track] or removed
+        intervals = merge_intervals((c["start"], end(c)) for c in track_removed)
+        for c in remaining:
+            if c["track"] == target_track:
+                c["start"] = sample(
+                    c["start"] - shift_for_intervals(c["start"], intervals)
+                )
+    elif scope == "track":
+        by_track = {}
+        for c in removed:
+            by_track.setdefault(c["track"], []).append((c["start"], end(c)))
+        merged_by_track = {
+            tid: merge_intervals(spans) for tid, spans in by_track.items()
+        }
+        for c in remaining:
+            intervals = merged_by_track.get(c["track"])
+            if intervals:
+                c["start"] = sample(
+                    c["start"] - shift_for_intervals(c["start"], intervals)
+                )
+    else:
+        intervals = merge_intervals((c["start"], end(c)) for c in removed)
+        for c in remaining:
+            c["start"] = sample(
+                c["start"] - shift_for_intervals(c["start"], intervals)
+            )
+        floor = doc.get("minimumDuration", 0)
+        if floor:
+            doc["minimumDuration"] = max(
+                0, floor - shift_for_intervals(floor, intervals)
+            )
+
+    doc["clips"] = remaining
+
+
+def close_gap(doc, at, track=None):
+    target_track = None
+    if track is not None:
+        if not isinstance(track, str) or not track.strip():
+            raise ValueError("音轨 ID 无效")
+        target_track = item(doc["tracks"], track)["id"]
+    scoped = [
+        c
+        for c in doc["clips"]
+        if target_track is None or c["track"] == target_track
+    ]
+    if any(c["start"] <= at < end(c) for c in scoped):
+        raise ValueError("此处位于片段内部，没有可合拢的空白")
+    prev_end = max((end(c) for c in scoped if end(c) <= at), default=0)
+    next_starts = [c["start"] for c in scoped if c["start"] > at]
+    if not next_starts:
+        raise ValueError("此处之后没有后续片段，无需合拢空白")
+    next_start = min(next_starts)
+    gap = next_start - prev_end
+    if gap <= 0:
+        raise ValueError("此处没有可合拢的空白")
+    for c in scoped:
+        if c["start"] >= next_start:
+            c["start"] = sample(c["start"] - gap)
+    if target_track is None:
+        floor = doc.get("minimumDuration", 0)
+        if floor >= next_start:
+            doc["minimumDuration"] = max(0, floor - gap)
+
+
 def modify(doc, op):
     if not isinstance(op, dict):
         raise ValueError("操作必须是 JSON 对象")
@@ -252,6 +394,16 @@ def modify(doc, op):
         if op.keys() - {"type", "at", "duration", "track"}:
             raise ValueError("插入空白包含未知参数")
         insert_gap(doc, sample(op["at"]), sample(op["duration"]), op.get("track"))
+        return
+    if kind == "ripple-delete":
+        if op.keys() - {"type", "ids", "track", "scope"}:
+            raise ValueError("波纹删除包含未知参数")
+        ripple_delete(doc, op.get("ids"), op.get("track"), op.get("scope"))
+        return
+    if kind == "close-gap":
+        if op.keys() - {"type", "at", "track"}:
+            raise ValueError("合拢空白包含未知参数")
+        close_gap(doc, sample(op["at"]), op.get("track"))
         return
     if kind == "clips.move":
         ids = op.get("ids")
@@ -265,8 +417,6 @@ def modify(doc, op):
         ):
             raise ValueError("整组移动需要不同的片段 ID 和整数采样差")
         group = [item(doc["clips"], ident) for ident in ids]
-        if len({c["track"] for c in group}) != 1:
-            raise ValueError("请在同一音轨上选择片段")
         for c in group:
             sample(c["start"] + delta)
         for c in group:
@@ -424,8 +574,19 @@ def modify(doc, op):
             target.pop("asmr", None)
         if "asmrTags" in changes and changes["asmrTags"] is None:
             target.pop("asmrTags", None)
-        if changes.keys() & {"sourceIn", "sourceOut", "fadeIn", "fadeOut"}:
+        trimming = bool(changes.keys() & {"sourceIn", "sourceOut"})
+        editing_fades = bool(changes.keys() & {"fadeIn", "fadeOut"})
+        if trimming or editing_fades:
+            if target.get("envelope") and not editing_fades:
+                eff_in, eff_out = effective_fades(target)
+                target["fadeIn"], target["fadeOut"] = eff_in, eff_out
             target.pop("envelope", None)
+            if trimming and not editing_fades:
+                new_dur = target["sourceOut"] - target["sourceIn"]
+                if new_dur > 0:
+                    target["fadeIn"], target["fadeOut"] = clamp_fades(
+                        target["fadeIn"], target["fadeOut"], new_dur
+                    )
         validate_clip(doc, target)
 
 
@@ -444,9 +605,9 @@ def validate_clip(doc, c):
         raise ValueError("片段名过长")
     if (
         not c.get("envelope")
-        and max(c["fadeIn"], c["fadeOut"]) > c["sourceOut"] - c["sourceIn"]
+        and c["fadeIn"] + c["fadeOut"] > c["sourceOut"] - c["sourceIn"]
     ):
-        raise ValueError("淡化超过片段长度")
+        raise ValueError("淡入与淡出总时长不能超过片段长度")
     track = item(doc["tracks"], c["track"])
     if c["duck"] and track["role"] != "bgm":
         raise ValueError("自动闪避适用于 BGM 轨")

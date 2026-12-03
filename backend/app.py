@@ -91,6 +91,8 @@ def capabilities():
         },
         "editTypes": [
             "insert-gap",
+            "ripple-delete",
+            "close-gap",
             "clips.move",
             "clip.replace-source",
             "track.add",

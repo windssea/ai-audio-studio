@@ -1,5 +1,5 @@
 import { RATE, Doc, duration } from "./types";
-type Slice = { start: number; at: number; stop: number };
+type Slice = { start: number; at: number; stop: number; rate: number };
 export class Transport {
   context?: AudioContext;
   analyser?: AnalyserNode;
@@ -11,6 +11,7 @@ export class Transport {
   private raf = 0;
   active = false;
   position = 0;
+  playbackRate = 1;
   onFrame: (s: number) => void = () => {};
   onState: (s: string) => void = () => {};
   onError: (s: string) => void = () => {};
@@ -37,9 +38,12 @@ export class Transport {
     start: number,
     loop: [number, number] | null,
     original: string,
+    rate = 1,
   ) {
     this.stop();
     const epoch = this.epoch;
+    const speed = Number.isFinite(rate) && rate > 0 ? rate : 1;
+    this.playbackRate = speed;
     const limit = loop?.[1] ?? duration(d);
     if (limit < 1) return;
     if (start >= limit || (loop && start < loop[0])) start = loop?.[0] ?? 0;
@@ -94,6 +98,7 @@ export class Transport {
             const at = Math.max(nextAt, ctx.currentTime + 0.025);
             const n = ctx.createBufferSource();
             n.buffer = audio;
+            n.playbackRate.value = speed;
             n.connect(this.analyser!);
             this.nodes.add(n);
             n.onended = () => {
@@ -101,8 +106,8 @@ export class Transport {
               this.nodes.delete(n);
             };
             n.start(at);
-            nextAt = at + count / RATE;
-            this.slices.push({ at, start: next, stop: nextAt });
+            nextAt = at + count / (RATE * speed);
+            this.slices.push({ at, start: next, stop: nextAt, rate: speed });
             next += count;
             if (next >= limit) {
               if (loop) next = loop[0];
@@ -127,7 +132,10 @@ export class Transport {
         this.slices = this.slices.filter((s) => s.stop > now);
         const active = this.slices.find((s) => s.at <= now);
         if (active) {
-          this.cursor = Math.floor(active.start + (now - active.at) * RATE);
+          this.cursor = Math.min(
+            limit,
+            Math.floor(active.start + (now - active.at) * RATE * active.rate),
+          );
           this.position = this.cursor;
           this.onFrame(this.cursor);
           this.onState("播放");

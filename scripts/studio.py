@@ -198,6 +198,8 @@ def arguments():
         "split",
         "replace-source",
         "insert-gap",
+        "ripple-delete",
+        "close-gap",
         "gain",
         "track-add",
         "track-rename",
@@ -219,12 +221,27 @@ def arguments():
             )
         if name in ("move", "split"):
             action.add_argument("clip")
-        if name in ("move", "split", "insert-gap"):
+        if name == "ripple-delete":
+            action.add_argument(
+                "clips",
+                nargs="+",
+                help="One or more clip IDs to ripple-delete",
+            )
+            action.add_argument(
+                "--track",
+                help="optional track ID to ripple only one track (default: all tracks)",
+            )
+        if name in ("move", "split", "insert-gap", "close-gap"):
             action.add_argument(
                 "--at",
                 required=True,
                 type=float,
                 help="position in seconds on project timeline",
+            )
+        if name == "close-gap":
+            action.add_argument(
+                "--track",
+                help="optional track ID to close gap on only one track (default: all tracks)",
             )
         if name == "replace-source":
             action.add_argument("clip", help="Clip ID to keep")
@@ -552,6 +569,18 @@ def execute(args):
         if args.track is not None:
             gap_op["track"] = args.track
         ops = [gap_op]
+    elif cmd == "ripple-delete":
+        rd_op = {"type": "ripple-delete", "ids": list(args.clips)}
+        if args.track is not None:
+            rd_op["track"] = args.track
+        ops = [rd_op]
+    elif cmd == "close-gap":
+        if not math.isfinite(args.at * RATE) or args.at < 0:
+            raise ValueError("Position must be finite and non-negative")
+        cg_op = {"type": "close-gap", "at": math.floor(args.at * RATE + 0.5)}
+        if args.track is not None:
+            cg_op["track"] = args.track
+        ops = [cg_op]
     elif cmd == "track-add":
         ops = [
             {"type": "track.add", "name": args.name, "role": args.role, "id": args.id}

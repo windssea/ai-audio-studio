@@ -37,6 +37,7 @@ import {
   Maximize2,
   RotateCcw,
   Sparkles,
+  ArrowLeftToLine,
 } from "lucide-react";
 import {
   Asset,
@@ -49,7 +50,9 @@ import {
   api,
   clock,
   duration,
+  effectiveClipFades,
   end,
+  formatAssetDuration,
   formatTimecode,
   parseTimeToSamples,
 } from "./types";
@@ -59,7 +62,7 @@ import Timeline from "./Timeline";
 import { Transport } from "./player";
 import { TrackDialog, roles as trackRoles } from "./TrackDialog";
 import { Meter } from "./Meter";
-import { ModalShell } from "./ModalShell";
+import { ModalShell, setMenuReturnFocus } from "./ModalShell";
 import {
   ContextMenu,
   ContextMenuEntry,
@@ -74,6 +77,25 @@ function newTrackId() {
     "_" +
     Math.random().toString(36).slice(2, 6)
   );
+}
+
+function adaptiveStep(scale: number): number {
+  if (scale <= 512) return Math.round(RATE * 0.05);
+  if (scale <= 1024) return Math.round(RATE * 0.1);
+  if (scale <= 4096) return Math.round(RATE * 0.25);
+  if (scale <= 16384) return Math.round(RATE * 0.5);
+  return RATE;
+}
+
+function preventBarButtonFocus(e: React.MouseEvent<HTMLElement>) {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest("button")) {
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
+  }
 }
 
 function App() {
@@ -104,6 +126,10 @@ function App() {
   const [notice, Notice] = useState("");
   const [trackDialog, TrackModal] = useState<string | null>(null);
   const [gapTrackId, setGapTrackId] = useState<string | null>(null);
+  const [gapAt, setGapAt] = useState<number | null>(null);
+  const [followPlayhead, setFollowPlayhead] = useState(true);
+  const [seekNonce, setSeekNonce] = useState(0);
+  const [rate, setRate] = useState<number>(1);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [auditionId, setAuditionId] = useState<string | null>(null);
 
@@ -111,6 +137,7 @@ function App() {
   const transport = useRef(new Transport()).current;
   const live = useRef<Doc | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timelineScaleRef = useRef(768);
 
   function toggleLibrary() {
     const next = !drawer;
@@ -178,9 +205,7 @@ function App() {
   const selectedIds =
     doc && clip
       ? multiple.includes(selected)
-        ? multiple.filter((id) =>
-            doc.clips.some((c) => c.id === id && c.track === clip.track),
-          )
+        ? multiple.filter((id) => doc.clips.some((c) => c.id === id))
         : [selected]
       : [];
 
@@ -309,15 +334,22 @@ function App() {
     };
   }, [pid]);
 
-  function start(at: number) {
+  function start(at: number, rateOverride?: number) {
     if (doc) {
       stopAudition();
-      void transport.play(doc, at, bounds, original ? (clip?.id ?? "") : "");
+      void transport.play(
+        doc,
+        at,
+        bounds,
+        original ? (clip?.id ?? "") : "",
+        rateOverride ?? rate,
+      );
     }
   }
 
   function seek(sample: number) {
     sample = Math.max(0, Math.min(length, Math.round(sample)));
+    setSeekNonce((n) => n + 1);
     if (transport.active) start(sample);
     else transport.seek(sample);
   }
@@ -329,7 +361,15 @@ function App() {
 
   useEffect(() => {
     if (transport.active) start(transport.position);
-  }, [doc?.revision, original, original ? selected : "", loop, loopA, loopB]);
+  }, [
+    doc?.revision,
+    original,
+    original ? selected : "",
+    loop,
+    loopA,
+    loopB,
+    rate,
+  ]);
 
   async function commit(
     ops: Op[],
@@ -382,6 +422,7 @@ function App() {
         overrideTrackId ??
         (doc.tracks.some((t) => t.id === c.track) ? c.track : fallbackTrack);
       const targetTrack = doc.tracks.find((t) => t.id === targetTrackId);
+      const effFades = effectiveClipFades(c);
       const op: Op = {
         type: "add",
         asset: c.asset,
@@ -392,8 +433,8 @@ function App() {
         name: c.name,
         gain: c.gain,
         pan: c.pan,
-        fadeIn: c.fadeIn,
-        fadeOut: c.fadeOut,
+        fadeIn: effFades.fadeIn,
+        fadeOut: effFades.fadeOut,
         denoise: c.denoise,
         normalize: c.normalize,
         duck: targetTrack?.role === "bgm" ? c.duck : false,
@@ -422,11 +463,8 @@ function App() {
       if (live.current?.id === next.id) apply(next);
       const added = next.clips.filter((c) => !beforeIds.has(c.id));
       if (added.length) {
-        const addedTrack = added[0].track;
-        const sameTrackAdded = added
-          .filter((c) => c.track === addedTrack)
-          .map((c) => c.id);
-        choose(sameTrackAdded, sameTrackAdded[0]);
+        const addedIds = added.map((c) => c.id);
+        choose(addedIds, addedIds[0]);
       }
       note(`${label} ${ops.length} 个片段，按 Ctrl+Z 撤销`);
     } catch (e) {
@@ -450,6 +488,58 @@ function App() {
     } catch {}
   }
 
+  async function rippleDeleteClips(ids: string[], scope: "track" | "all") {
+    if (!doc || !ids.length) return;
+    const chosen = doc.clips.filter((c) => ids.includes(c.id));
+    if (!chosen.length) return;
+    const uniqueTracks = Array.from(new Set(chosen.map((c) => c.track)));
+    let op: Op;
+    if (scope === "all") {
+      op = { type: "ripple-delete", ids };
+    } else if (uniqueTracks.length === 1) {
+      op = { type: "ripple-delete", ids, track: uniqueTracks[0] };
+    } else {
+      op = { type: "ripple-delete", ids, scope: "track" };
+    }
+    try {
+      await commit([op]);
+      choose([], "");
+      note(
+        `已波纹删除 ${ids.length} 个片段（${scope === "all" ? "全部音轨前移" : "当前轨前移"}），按 Ctrl+Z 撤销`,
+      );
+    } catch {}
+  }
+
+  function hasGapAt(at: number, trackId: string | null): boolean {
+    if (!doc) return false;
+    const scoped = trackId
+      ? doc.clips.filter((c) => c.track === trackId)
+      : doc.clips;
+    if (scoped.some((c) => c.start <= at && at < end(c))) return false;
+    const prevEnd = scoped.reduce(
+      (acc, c) => (end(c) <= at ? Math.max(acc, end(c)) : acc),
+      0,
+    );
+    let nextStart = Infinity;
+    for (const c of scoped) {
+      if (c.start > at && c.start < nextStart) nextStart = c.start;
+    }
+    return Number.isFinite(nextStart) && nextStart > prevEnd;
+  }
+
+  async function closeGapAt(at: number, trackId: string | null) {
+    if (!doc) return;
+    const op: Op = trackId
+      ? { type: "close-gap", at, track: trackId }
+      : { type: "close-gap", at };
+    try {
+      await commit([op]);
+      note(
+        `已合拢空白（${trackId ? "当前轨" : "全部音轨"}），按 Ctrl+Z 撤销`,
+      );
+    } catch {}
+  }
+
   async function insertTrackBelow(track: Track, trackIndex: number) {
     if (!doc) return;
     const id = newTrackId();
@@ -465,9 +555,21 @@ function App() {
 
   function openGapAt(sample: number, targetTrackId: string | null = null) {
     transport.stop();
-    seek(sample);
+    const raw = Math.max(0, Math.round(sample));
+    seek(raw);
+    setGapAt(raw);
     setGapTrackId(targetTrackId);
     Modal("gap");
+  }
+
+  function openContextMenu(e: React.MouseEvent, nextMenu: ContextMenuState) {
+    const targetEl = e.target as HTMLElement | null;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const focusCandidate =
+      targetEl?.closest<HTMLElement>(".clip, button, [tabindex='0']") ??
+      (activeEl && activeEl !== document.body ? activeEl : null);
+    setMenuReturnFocus(focusCandidate);
+    setMenu(nextMenu);
   }
 
   // Global keyboard shortcuts
@@ -488,7 +590,11 @@ function App() {
         selectedIds.length > 0
       ) {
         e.preventDefault();
-        void deleteClips(selectedIds);
+        if (e.shiftKey) {
+          void rippleDeleteClips(selectedIds, "track");
+        } else {
+          void deleteClips(selectedIds);
+        }
       } else if ((e.ctrlKey || e.metaKey) && k === "c") {
         if (selectedIds.length > 0 && !window.getSelection()?.toString()) {
           e.preventDefault();
@@ -499,7 +605,53 @@ function App() {
           e.preventDefault();
           void pasteClips(clipboard, pos);
         }
-      } else if (k === "s" && !e.ctrlKey && !e.metaKey) {
+      } else if (
+        k === "m" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        const trackObj = clip
+          ? doc?.tracks.find((t) => t.id === clip.track)
+          : undefined;
+        if (trackObj) {
+          e.preventDefault();
+          void edit([
+            {
+              type: "track",
+              id: trackObj.id,
+              set: { muted: !trackObj.muted },
+            },
+          ]);
+        }
+      } else if (
+        k === "s" &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        const trackObj = clip
+          ? doc?.tracks.find((t) => t.id === clip.track)
+          : undefined;
+        if (trackObj) {
+          e.preventDefault();
+          void edit([
+            {
+              type: "track",
+              id: trackObj.id,
+              set: { solo: !trackObj.solo },
+            },
+          ]);
+        }
+      } else if (
+        k === "s" &&
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
         if (
           clip &&
           selectedIds.length === 1 &&
@@ -509,12 +661,80 @@ function App() {
           e.preventDefault();
           void edit([{ type: "split", id: clip.id, at: pos }]);
         }
+      } else if (
+        k === "f" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        setFollowPlayhead((f) => !f);
+      } else if (
+        k === "j" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        const jump = e.shiftKey ? 5 * RATE : 2 * RATE;
+        seek(pos - jump);
+      } else if (
+        k === "k" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        transport.stop();
+      } else if (
+        k === "l" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        if (!transport.active) {
+          start(pos);
+        } else {
+          setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
+        }
       } else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(k)) {
         e.preventDefault();
         void edit([{ type: k === "y" || e.shiftKey ? "redo" : "undo" }]);
       } else if (k === "arrowright" || k === "arrowleft") {
-        e.preventDefault();
-        seek(pos + (k === "arrowright" ? 1 : -1) * RATE);
+        if (e.ctrlKey || e.metaKey) return;
+        const dir = k === "arrowright" ? 1 : -1;
+        const step = e.shiftKey ? RATE : adaptiveStep(timelineScaleRef.current);
+        if (e.altKey && selectedIds.length > 0 && doc) {
+          e.preventDefault();
+          const chosen = doc.clips.filter((c) => selectedIds.includes(c.id));
+          if (!chosen.length) return;
+          const minStart = Math.min(...chosen.map((c) => c.start));
+          const delta = Math.max(-minStart, dir * step);
+          if (delta !== 0) {
+            if (chosen.length === 1) {
+              void edit([
+                {
+                  type: "clip",
+                  id: chosen[0].id,
+                  set: { start: chosen[0].start + delta },
+                },
+              ]);
+            } else {
+              void edit([
+                {
+                  type: "clips.move",
+                  ids: chosen.map((c) => c.id),
+                  delta,
+                },
+              ]);
+            }
+          }
+        } else if (!e.altKey) {
+          e.preventDefault();
+          seek(pos + dir * step);
+        }
       }
     };
     window.addEventListener("keydown", key);
@@ -539,7 +759,13 @@ function App() {
       isSingle && pos > clickedClip.start && pos < end(clickedClip);
     const minStart = Math.min(...chosenClips.map((c) => c.start));
     const maxEnd = Math.max(...chosenClips.map((c) => end(c)));
-    const otherTracks = doc.tracks.filter((t) => t.id !== clickedClip.track);
+    const movableTracks = doc.tracks.filter((t) =>
+      chosenClips.some((c) => c.track !== t.id),
+    );
+    const hasAnyFade = chosenClips.some((c) => {
+      const eff = effectiveClipFades(c);
+      return eff.fadeIn > 0 || eff.fadeOut > 0;
+    });
 
     const items: ContextMenuEntry[] = [
       {
@@ -640,13 +866,14 @@ function App() {
         id: "clip-clear-fades",
         label: "清除淡入淡出",
         icon: <RotateCcw size={13} />,
-        disabled: !chosenClips.some((c) => c.fadeIn > 0 || c.fadeOut > 0),
-        disabledReason: !chosenClips.some((c) => c.fadeIn > 0 || c.fadeOut > 0)
-          ? "无淡入淡出"
-          : undefined,
+        disabled: !hasAnyFade,
+        disabledReason: !hasAnyFade ? "无淡入淡出" : undefined,
         action: () => {
           const ops: Op[] = chosenClips
-            .filter((c) => c.fadeIn > 0 || c.fadeOut > 0)
+            .filter((c) => {
+              const eff = effectiveClipFades(c);
+              return eff.fadeIn > 0 || eff.fadeOut > 0;
+            })
             .map((c) => ({
               type: "clip",
               id: c.id,
@@ -659,32 +886,43 @@ function App() {
         id: "clip-move-track",
         label: "移动到音轨",
         icon: <ArrowUpDown size={13} />,
-        disabled: !isSingle || otherTracks.length === 0,
-        disabledReason: !isSingle
-          ? "仅支持单选"
-          : otherTracks.length === 0
-            ? "无其他音轨"
-            : undefined,
-        children: otherTracks.map((t) => ({
+        disabled: movableTracks.length === 0,
+        disabledReason: movableTracks.length === 0 ? "无其他音轨" : undefined,
+        children: movableTracks.map((t) => ({
           id: "move-to-" + t.id,
           label: `${String(doc.tracks.indexOf(t) + 1).padStart(2, "0")} ${t.name}`,
           accent: t.color,
-          action: () =>
-            void edit([
-              {
+          action: () => {
+            const ops: Op[] = chosenClips
+              .filter((c) => c.track !== t.id)
+              .map((c) => ({
                 type: "clip",
-                id: clickedClip.id,
+                id: c.id,
                 set: {
                   track: t.id,
-                  ...(t.role !== "bgm" && clickedClip.duck
-                    ? { duck: false }
-                    : {}),
+                  ...(t.role !== "bgm" && c.duck ? { duck: false } : {}),
                 },
-              },
-            ]),
+              }));
+            if (ops.length) void edit(ops);
+          },
         })),
       },
       { type: "separator" },
+      {
+        id: "clip-ripple-delete-track",
+        label: "波纹删除（单轨）",
+        icon: <ArrowLeftToLine size={13} />,
+        shortcut: "Shift+Del",
+        danger: true,
+        action: () => void rippleDeleteClips(effectiveIds, "track"),
+      },
+      {
+        id: "clip-ripple-delete-all",
+        label: "波纹删除（全部音轨）",
+        icon: <ArrowLeftToLine size={13} />,
+        danger: true,
+        action: () => void rippleDeleteClips(effectiveIds, "all"),
+      },
       {
         id: "clip-delete",
         label: isSingle
@@ -696,7 +934,7 @@ function App() {
         action: () => void deleteClips(effectiveIds),
       },
     ];
-    setMenu({ x: e.clientX, y: e.clientY, zone: "clip", items });
+    openContextMenu(e, { x: e.clientX, y: e.clientY, zone: "clip", items });
   }
 
   function openLaneMenu(
@@ -705,6 +943,8 @@ function App() {
     trackIndex: number,
     clickSample: number,
   ) {
+    const canCloseTrackGap = hasGapAt(clickSample, track.id);
+    const canCloseAllGap = hasGapAt(clickSample, null);
     const items: ContextMenuEntry[] = [
       {
         id: "lane-seek",
@@ -747,6 +987,22 @@ function App() {
         action: () => openGapAt(clickSample, track.id),
       },
       {
+        id: "lane-close-gap-track",
+        label: "合拢此处空白（当前轨）",
+        icon: <ArrowLeftToLine size={13} />,
+        disabled: !canCloseTrackGap,
+        disabledReason: !canCloseTrackGap ? "此处无空白" : undefined,
+        action: () => void closeGapAt(clickSample, track.id),
+      },
+      {
+        id: "lane-close-gap-all",
+        label: "合拢此处空白（全轨）",
+        icon: <ArrowLeftToLine size={13} />,
+        disabled: !canCloseAllGap,
+        disabledReason: !canCloseAllGap ? "全轨此处无空白" : undefined,
+        action: () => void closeGapAt(clickSample, null),
+      },
+      {
         id: "lane-add-track-below",
         label: "在此轨下方新建音轨",
         icon: <Plus size={13} />,
@@ -764,7 +1020,7 @@ function App() {
         },
       );
     }
-    setMenu({ x: e.clientX, y: e.clientY, zone: "lane", items });
+    openContextMenu(e, { x: e.clientX, y: e.clientY, zone: "lane", items });
   }
 
   function openRulerMenu(
@@ -784,11 +1040,13 @@ function App() {
         id: "ruler-loop-a",
         label: "设为循环起点 (A)",
         icon: <Focus size={13} />,
+        disabled: clickSample >= length,
+        disabledReason: clickSample >= length ? "须小于片尾" : undefined,
         action: () => {
           const nextB =
             loopB > clickSample
               ? loopB
-              : Math.min(length, Math.max(clickSample + 4 * RATE, length));
+              : Math.min(length, clickSample + 4 * RATE);
           LA(clickSample);
           if (nextB > clickSample) {
             LB(nextB);
@@ -834,7 +1092,7 @@ function App() {
         action: fitAll,
       },
     ];
-    setMenu({ x: e.clientX, y: e.clientY, zone: "ruler", items });
+    openContextMenu(e, { x: e.clientX, y: e.clientY, zone: "ruler", items });
   }
 
   function openTrackHeaderMenu(
@@ -860,7 +1118,7 @@ function App() {
         id: "track-solo",
         label: track.solo ? "取消独奏" : "独奏",
         icon: <Headphones size={13} />,
-        shortcut: "S",
+        shortcut: "Shift+S",
         checked: track.solo,
         action: () =>
           void edit([
@@ -931,7 +1189,12 @@ function App() {
         },
       },
     ];
-    setMenu({ x: e.clientX, y: e.clientY, zone: "track-header", items });
+    openContextMenu(e, {
+      x: e.clientX,
+      y: e.clientY,
+      zone: "track-header",
+      items,
+    });
   }
 
   function openAssetMenu(e: React.MouseEvent, a: Asset) {
@@ -976,7 +1239,7 @@ function App() {
         },
       },
     ];
-    setMenu({ x: e.clientX, y: e.clientY, zone: "asset", items });
+    openContextMenu(e, { x: e.clientX, y: e.clientY, zone: "asset", items });
   }
 
   if (!doc || !settings)
@@ -1044,7 +1307,7 @@ function App() {
         setMenu(null);
       }}
     >
-      <header className="topbar">
+      <header className="topbar" onMouseDown={preventBarButtonFocus}>
         <div className="brand">
           <div className="brand-mark">
             <AudioLines size={22} aria-hidden="true" />
@@ -1091,7 +1354,7 @@ function App() {
 
       <div className={"upper" + (drawer ? " drawer" : "")}>
         <section className="pane library">
-          <header className="library-bar">
+          <header className="library-bar" onMouseDown={preventBarButtonFocus}>
             <button
               type="button"
               className="drawer-control"
@@ -1194,7 +1457,7 @@ function App() {
                       <span className="asset-txt">
                         <strong>{a.name}</strong>
                         <small>
-                          {a.format} <i /> {clock(a.samples, false)}
+                          {a.format} <i /> {formatAssetDuration(a.samples)}
                         </small>
                       </span>
                     </button>
@@ -1216,7 +1479,7 @@ function App() {
         </section>
 
         <section className="edit-workspace">
-          <div className="transport-bar">
+          <div className="transport-bar" onMouseDown={preventBarButtonFocus}>
             <div className="clock-block">
               <span className="clock">
                 {clock(pos)} <small>/ {clock(length)}</small>
@@ -1279,6 +1542,18 @@ function App() {
                 <Focus size={14} aria-hidden="true" />
                 选区
               </button>
+              <button
+                type="button"
+                className={"rate-button" + (rate !== 1 ? " on" : "")}
+                aria-label={`播放倍速 ${rate}x`}
+                data-playback-rate={rate}
+                title="切换试听倍速（1x / 1.5x / 2x · 快捷键 J 倒退 / K 暂停 / L 播放与加速）"
+                onClick={() =>
+                  setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))
+                }
+              >
+                {rate}x
+              </button>
               {bounds && (
                 <span className="loop-readout" title="当前循环范围">
                   {clock(bounds[0])} – {clock(bounds[1])}
@@ -1298,6 +1573,13 @@ function App() {
             manage={(id) => TrackModal(id)}
             doc={doc}
             pos={pos}
+            playing={state === "播放" || state === "缓冲"}
+            seekNonce={seekNonce}
+            followPlayhead={followPlayhead}
+            onToggleFollow={() => setFollowPlayhead((f) => !f)}
+            onScaleChange={(s) => {
+              timelineScaleRef.current = s;
+            }}
             selected={selected}
             selectedIds={selectedIds}
             choose={choose}
@@ -1341,7 +1623,7 @@ function App() {
         <span className="spacer" />
         <span className="shortcut-bar">
           <Keyboard size={13} aria-hidden="true" />
-          空格 播放 · S 分割 · Del 删除 · Ctrl+C/V 复制粘贴 · Ctrl+Z 撤销 · 右键 更多
+          空格 播放 · J/K/L 变速 · S 分割 · Shift+Del 波纹删 · M/Shift+S 静/独 · F 跟随 · 右键 更多
         </span>
       </footer>
 
@@ -1465,14 +1747,15 @@ function App() {
 
       {dialog && dialog !== "asmr" && (
         <Dialogs
-          position={pos}
-          key={dialog + ":" + (gapTrackId ?? "all")}
+          position={dialog === "gap" && gapAt !== null ? gapAt : pos}
+          key={dialog + ":" + (gapTrackId ?? "all") + ":" + (gapAt ?? "pos")}
           type={dialog}
           doc={doc}
           clip={clip}
           settings={settings}
           close={() => {
             setGapTrackId(null);
+            setGapAt(null);
             Modal("");
           }}
           edit={commit}

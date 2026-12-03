@@ -28,6 +28,7 @@ import {
   Maximize2,
   BoxSelect,
   Sparkles,
+  LocateFixed,
 } from "lucide-react";
 import { PRESET_LABELS } from "./AsmrDialog";
 import {
@@ -40,6 +41,8 @@ import {
   duration,
   clock,
   isTrackAudible,
+  effectiveClipFades,
+  clampFadesToDuration,
 } from "./types";
 
 const icons: Record<string, typeof Mic> = {
@@ -61,6 +64,11 @@ type Props = {
   manage: (id: string) => void;
   doc: Doc;
   pos: number;
+  playing: boolean;
+  seekNonce: number;
+  followPlayhead: boolean;
+  onToggleFollow: () => void;
+  onScaleChange?: (scale: number) => void;
   selected: string;
   selectedIds: string[];
   choose: (ids: string[], lead: string) => void;
@@ -95,10 +103,48 @@ type Props = {
   ) => void;
 };
 
+type SnapKind = "playhead" | "clip-start" | "clip-end" | "grid";
+type SnapResult = {
+  sample: number;
+  snapped: boolean;
+  kind?: SnapKind;
+  label?: string;
+};
+
 function formatDb(value: number) {
   if (value === 0) return "0 dB";
   const rounded = Number(value.toFixed(1));
   return `${rounded > 0 ? "+" : ""}${rounded} dB`;
+}
+
+// Piecewise non-linear gain fader:
+// [0..280] (28%) -> -96..-24 dB, [280..950] (67%) -> -24..+12 dB, [950..1000] (5%) -> +12..+24 dB
+function dbToSlider(db: number): number {
+  const clamped = Math.max(-96, Math.min(24, db));
+  if (clamped <= -24) return Math.round(((clamped + 96) / 72) * 280);
+  if (clamped <= 12) return Math.round(280 + ((clamped + 24) / 36) * 670);
+  return Math.round(950 + ((clamped - 12) / 12) * 50);
+}
+
+function sliderToDb(pos: number): number {
+  const clamped = Math.max(0, Math.min(1000, pos));
+  let db: number;
+  if (clamped <= 280) db = -96 + (clamped / 280) * 72;
+  else if (clamped <= 950) db = -24 + ((clamped - 280) / 670) * 36;
+  else db = 12 + ((clamped - 950) / 50) * 12;
+  const rounded = Math.round(db * 2) / 2;
+  return Object.is(rounded, -0) ? 0 : Math.max(-96, Math.min(24, rounded));
+}
+
+function preventButtonFocus(e: MouseEvent<HTMLElement>) {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest("button")) {
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
+  }
 }
 
 function TrackGain({
@@ -114,12 +160,31 @@ function TrackGain({
 }) {
   const [draft, setDraft] = useState<number | null>(null);
   const gestureRevision = useRef<number | null>(null);
-  const begin = () => {
-    gestureRevision.current ??= revision;
+  const latestRevision = useRef(revision);
+  latestRevision.current = revision;
+  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startX = useRef(0);
+  const dragged = useRef(false);
+  const ignoreNextUp = useRef(false);
+  const usingKeyboard = useRef(false);
+  const recentResetAt = useRef(0);
+
+  const clearPendingCommit = () => {
+    if (commitTimer.current !== null) {
+      clearTimeout(commitTimer.current);
+      commitTimer.current = null;
+    }
   };
+
+  useEffect(() => () => clearPendingCommit(), []);
+
   const finish = async (value: number) => {
+    clearPendingCommit();
     const base = gestureRevision.current;
-    if (base === null) return;
+    if (base === null) {
+      setDraft(null);
+      return;
+    }
     gestureRevision.current = null;
     try {
       if (value !== gain) await commit(value, base);
@@ -127,31 +192,119 @@ function TrackGain({
       setDraft(null);
     }
   };
+
   const resetZero = () => {
+    clearPendingCommit();
     gestureRevision.current = null;
     setDraft(null);
-    if (gain !== 0) void commit(0, revision);
+    recentResetAt.current = Date.now();
+    if (gain !== 0) void commit(0, latestRevision.current);
   };
+
   const shown = draft ?? gain;
+  const sliderVal = dbToSlider(shown);
   return (
     <div className="track-gain-row">
       <input
         aria-label={name + " 音量"}
+        aria-valuetext={formatDb(shown)}
+        data-gain-db={shown}
         type="range"
-        min="-96"
-        max="24"
+        min="0"
+        max="1000"
         step="1"
-        value={shown}
+        value={sliderVal}
         title={`${formatDb(shown)}（双击归零 0 dB）`}
-        onPointerDown={begin}
-        onKeyDown={begin}
-        onChange={(e) => setDraft(+e.target.value)}
-        onPointerUp={(e) => void finish(+e.currentTarget.value)}
-        onKeyUp={(e) => void finish(+e.currentTarget.value)}
-        onBlur={(e) => void finish(+e.currentTarget.value)}
-        onDoubleClick={resetZero}
+        onPointerDown={(e) => {
+          usingKeyboard.current = false;
+          if (e.detail >= 2) {
+            e.preventDefault();
+            ignoreNextUp.current = true;
+            resetZero();
+            e.currentTarget.blur();
+            return;
+          }
+          clearPendingCommit();
+          ignoreNextUp.current = false;
+          startX.current = e.clientX;
+          dragged.current = false;
+          gestureRevision.current ??= revision;
+        }}
+        onPointerMove={(e) => {
+          if (
+            gestureRevision.current !== null &&
+            Math.abs(e.clientX - startX.current) > 3
+          ) {
+            dragged.current = true;
+          }
+        }}
+        onKeyDown={(e) => {
+          if (
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown"
+          ) {
+            e.preventDefault();
+            clearPendingCommit();
+            usingKeyboard.current = true;
+            gestureRevision.current ??= revision;
+            const delta =
+              e.key === "ArrowRight" || e.key === "ArrowUp" ? 0.5 : -0.5;
+            const next = Math.max(
+              -96,
+              Math.min(24, Math.round((shown + delta) * 2) / 2),
+            );
+            setDraft(next);
+            return;
+          }
+          usingKeyboard.current = true;
+          gestureRevision.current ??= revision;
+        }}
+        onChange={(e) => {
+          if (ignoreNextUp.current) return;
+          setDraft(sliderToDb(+e.target.value));
+        }}
+        onPointerUp={(e) => {
+          const target = e.currentTarget;
+          if (ignoreNextUp.current) {
+            ignoreNextUp.current = false;
+            target.blur();
+            return;
+          }
+          const db = sliderToDb(+target.value);
+          target.blur();
+          if (dragged.current) {
+            void finish(db);
+          } else {
+            clearPendingCommit();
+            commitTimer.current = setTimeout(() => {
+              commitTimer.current = null;
+              void finish(db);
+            }, 240);
+          }
+        }}
+        onKeyUp={() => {
+          if (!usingKeyboard.current) return;
+          usingKeyboard.current = false;
+          void finish(draft ?? gain);
+        }}
+        onBlur={() => {
+          if (usingKeyboard.current) {
+            usingKeyboard.current = false;
+            void finish(draft ?? gain);
+          }
+        }}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          if (Date.now() - recentResetAt.current > 350) {
+            resetZero();
+          }
+        }}
         onPointerCancel={() => {
+          clearPendingCommit();
           gestureRevision.current = null;
+          ignoreNextUp.current = false;
           setDraft(null);
         }}
       />
@@ -171,6 +324,11 @@ export default function Timeline({
   manage,
   doc,
   pos,
+  playing,
+  seekNonce,
+  followPlayhead,
+  onToggleFollow,
+  onScaleChange,
   selected,
   selectedIds,
   choose,
@@ -191,6 +349,10 @@ export default function Timeline({
   const [snap, G] = useState(true);
   const [width, W] = useState(1000);
 
+  useEffect(() => {
+    onScaleChange?.(scale);
+  }, [scale, onScaleChange]);
+
   const primary = doc.clips.find((c) => c.id === selected);
   const canSplit =
     !!primary &&
@@ -207,6 +369,7 @@ export default function Timeline({
     clientY: number;
     previewSample: number;
     fadeValue?: number;
+    snap?: SnapResult;
   } | null>(null);
 
   const [assetDrop, setAssetDrop] = useState<{
@@ -214,6 +377,7 @@ export default function Timeline({
     sample: number;
     clientX: number;
     clientY: number;
+    snap?: SnapResult;
   } | null>(null);
 
   const box = useRef<HTMLDivElement>(null);
@@ -304,19 +468,54 @@ export default function Timeline({
     return () => ob.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (pos < off || pos >= off + span)
-      O(Math.max(0, pos - Math.round(span * 0.2)));
-  }, [pos]);
+  const manualPanPaused = useRef(false);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const prevPlaying = useRef(playing);
+  const prevSeekNonce = useRef(seekNonce);
+  const prevFollow = useRef(followPlayhead);
+  const prevPos = useRef(pos);
 
-  function zoom(
-    direction: number,
+  useEffect(() => {
+    const justStarted = playing && !prevPlaying.current;
+    const didSeek = seekNonce !== prevSeekNonce.current;
+    const justEnabledFollow = followPlayhead && !prevFollow.current;
+    prevPlaying.current = playing;
+    prevSeekNonce.current = seekNonce;
+    prevFollow.current = followPlayhead;
+
+    if (justStarted || didSeek || justEnabledFollow) {
+      manualPanPaused.current = false;
+    }
+
+    const wasVisible = prevPos.current >= off && prevPos.current <= off + span;
+    prevPos.current = pos;
+
+    if (playing) {
+      if (followPlayhead && !manualPanPaused.current) {
+        const rightEdge = off + span - Math.round(span * 0.04);
+        if (justStarted || didSeek || justEnabledFollow) {
+          if (pos < off || pos >= off + span) {
+            O(Math.max(0, Math.min(maxOff, pos - Math.round(span * 0.15))));
+          }
+        } else if (wasVisible && (pos >= rightEdge || pos < off)) {
+          O(Math.max(0, Math.min(maxOff, pos - Math.round(span * 0.15))));
+        }
+      }
+    } else if (didSeek || justEnabledFollow) {
+      if (pos < off || pos >= off + span) {
+        O(Math.max(0, Math.min(maxOff, pos - Math.round(span * 0.2))));
+      }
+    }
+  }, [pos, playing, seekNonce, followPlayhead]);
+
+  function zoomToIndex(
+    nextIdx: number,
     anchorSample?: number,
     anchorRatio?: number,
   ) {
-    const idx = scales.indexOf(scale);
-    const nextIdx = Math.max(0, Math.min(scales.length - 1, idx + direction));
-    const next = scales[nextIdx];
+    const clampedIdx = Math.max(0, Math.min(scales.length - 1, nextIdx));
+    const next = scales[clampedIdx];
     if (next === scale) return;
     const nextSpan = width * next;
     const nextMaxOff = Math.max(0, len + RATE - nextSpan);
@@ -333,6 +532,15 @@ export default function Timeline({
     }
     O(Math.max(0, Math.min(nextMaxOff, nextOff)));
     S(next);
+  }
+
+  function zoom(
+    direction: number,
+    anchorSample?: number,
+    anchorRatio?: number,
+  ) {
+    const idx = scales.indexOf(scale);
+    zoomToIndex(idx + direction, anchorSample, anchorRatio);
   }
 
   const fitAll = () => {
@@ -360,6 +568,7 @@ export default function Timeline({
         cur.zoom(e.deltaY > 0 ? 1 : -1, anchor, ratio);
       } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         e.preventDefault();
+        if (playingRef.current) manualPanPaused.current = true;
         const rawDelta =
           e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)
             ? e.deltaY
@@ -391,33 +600,55 @@ export default function Timeline({
       (v) => (v * RATE) / scale >= 67,
     ) ?? 1200;
 
-  function snapTime(target: number, moving: string[]) {
-    if (!snap) return Math.round(target);
-    const grid = Math.round(target / (RATE * 0.1)) * RATE * 0.1;
-    const points = [
-      pos,
-      grid,
+  function snapTime(target: number, moving: string[]): SnapResult {
+    const raw = Math.round(target);
+    if (!snap) return { sample: raw, snapped: false };
+    const threshold = scale * 7;
+    const semantic: { sample: number; kind: SnapKind; label: string }[] = [
+      { sample: pos, kind: "playhead", label: "播放头" },
       ...doc.clips
         .filter((q) => !moving.includes(q.id))
-        .flatMap((q) => [q.start, end(q)]),
+        .flatMap((q) => [
+          { sample: q.start, kind: "clip-start" as const, label: `${q.name} 起点` },
+          { sample: end(q), kind: "clip-end" as const, label: `${q.name} 终点` },
+        ]),
     ];
-    const nearest = points.reduce(
-      (v, p) => (Math.abs(p - target) < Math.abs(v - target) ? p : v),
-      grid,
-    );
-    return Math.abs(nearest - target) <= scale * 7
-      ? Math.round(nearest)
-      : Math.round(target);
+    let bestSemantic: (typeof semantic)[number] | null = null;
+    let bestDist = Infinity;
+    for (const pt of semantic) {
+      const dist = Math.abs(pt.sample - target);
+      if (dist <= threshold && dist < bestDist) {
+        bestDist = dist;
+        bestSemantic = pt;
+      }
+    }
+    if (bestSemantic) {
+      return {
+        sample: Math.round(bestSemantic.sample),
+        snapped: true,
+        kind: bestSemantic.kind,
+        label: bestSemantic.label,
+      };
+    }
+    const grid = Math.round(target / (RATE * 0.1)) * RATE * 0.1;
+    if (Math.abs(grid - target) <= threshold) {
+      return {
+        sample: Math.round(grid),
+        snapped: true,
+        kind: "grid",
+        label: "网格",
+      };
+    }
+    return { sample: raw, snapped: false };
   }
 
   function down(e: PointerEvent, c: Clip, mode: string) {
     if (e.button !== 0) return;
     e.stopPropagation();
     if (mode === "move" && (e.ctrlKey || e.metaKey)) {
-      const same = primary?.track === c.track ? selectedIds : [];
-      const ids = same.includes(c.id)
-        ? same.filter((id) => id !== c.id)
-        : [...same, c.id];
+      const ids = selectedIds.includes(c.id)
+        ? selectedIds.filter((id) => id !== c.id)
+        : [...selectedIds, c.id];
       choose(ids, ids.includes(c.id) ? c.id : (ids.at(-1) ?? ""));
       return;
     }
@@ -452,32 +683,42 @@ export default function Timeline({
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
-  function displacement(g: Gesture, c: Clip, x: number) {
+  function displacement(g: Gesture, c: Clip, x: number): { dx: number; snap: SnapResult } {
     const base = g.mode === "out" ? end(c) : c.start;
-    const delta =
-      snapTime(base + Math.round((x - g.x) * g.scale), g.ids) - base;
-    if (g.mode === "in")
-      return Math.max(
+    const rawTarget = base + Math.round((x - g.x) * g.scale);
+    const snappedRes = snapTime(rawTarget, g.ids);
+    const rawDelta = snappedRes.sample - base;
+    let dx: number;
+    if (g.mode === "in") {
+      dx = Math.max(
         -Math.min(c.start, c.sourceIn),
-        Math.min(c.sourceOut - c.sourceIn - 1, delta),
+        Math.min(c.sourceOut - c.sourceIn - 1, rawDelta),
       );
-    if (g.mode === "out")
-      return Math.max(
+    } else if (g.mode === "out") {
+      dx = Math.max(
         c.sourceIn + 1 - c.sourceOut,
-        Math.min(doc.assets[c.asset].samples - c.sourceOut, delta),
+        Math.min(doc.assets[c.asset].samples - c.sourceOut, rawDelta),
       );
-    return Math.max(-g.minStart, delta);
+    } else {
+      dx = Math.max(-g.minStart, rawDelta);
+    }
+    const effectiveSnap =
+      snappedRes.snapped && dx === rawDelta
+        ? snappedRes
+        : { sample: base + dx, snapped: false };
+    return { dx, snap: effectiveSnap };
   }
 
   function computeFadeSamples(g: Gesture, c: Clip, clientX: number) {
     const clipDur = Math.max(0, c.sourceOut - c.sourceIn);
+    const eff = effectiveClipFades(c);
     const deltaSamples = Math.round((clientX - g.x) * g.scale);
     if (g.mode === "fadeIn") {
-      const maxFade = Math.max(0, clipDur - c.fadeOut);
-      return Math.max(0, Math.min(maxFade, c.fadeIn + deltaSamples));
+      const maxFade = Math.max(0, clipDur - eff.fadeOut);
+      return Math.max(0, Math.min(maxFade, eff.fadeIn + deltaSamples));
     }
-    const maxFade = Math.max(0, clipDur - c.fadeIn);
-    return Math.max(0, Math.min(maxFade, c.fadeOut - deltaSamples));
+    const maxFade = Math.max(0, clipDur - eff.fadeIn);
+    return Math.max(0, Math.min(maxFade, eff.fadeOut - deltaSamples));
   }
 
   function move(e: PointerEvent, c: Clip) {
@@ -496,7 +737,7 @@ export default function Timeline({
       });
       return;
     }
-    const dx = displacement(g, c, e.clientX);
+    const { dx, snap: snapRes } = displacement(g, c, e.clientX);
     const hoverTrack =
       g.mode === "move" && g.ids.length === 1
         ? document
@@ -513,6 +754,7 @@ export default function Timeline({
       clientX: e.clientX,
       clientY: e.clientY,
       previewSample,
+      snap: snapRes,
     });
   }
 
@@ -523,13 +765,15 @@ export default function Timeline({
     H(null);
     if (g.mode === "fadeIn" || g.mode === "fadeOut") {
       if (Math.abs(e.clientX - g.x) < 3) return;
+      const eff = effectiveClipFades(c);
       const nextVal = computeFadeSamples(g, c, e.clientX);
-      const prevVal = g.mode === "fadeIn" ? c.fadeIn : c.fadeOut;
-      if (nextVal !== prevVal) {
-        void edit(
-          [{ type: "clip", id: c.id, set: { [g.mode]: nextVal } }],
-          g.revision,
-        );
+      const prevVal = g.mode === "fadeIn" ? eff.fadeIn : eff.fadeOut;
+      if (nextVal !== prevVal || c.envelope) {
+        const nextSet =
+          g.mode === "fadeIn"
+            ? { fadeIn: nextVal, fadeOut: eff.fadeOut }
+            : { fadeIn: eff.fadeIn, fadeOut: nextVal };
+        void edit([{ type: "clip", id: c.id, set: nextSet }], g.revision);
       }
       return;
     }
@@ -546,7 +790,7 @@ export default function Timeline({
       choose([c.id], c.id);
       return;
     }
-    const dx = displacement(g, c, e.clientX);
+    const { dx } = displacement(g, c, e.clientX);
     if (g.ids.length > 1) {
       if (dx)
         void edit([{ type: "clips.move", ids: g.ids, delta: dx }], g.revision);
@@ -555,18 +799,42 @@ export default function Timeline({
     const destTrack = destination
       ? doc.tracks.find((t) => t.id === destination)
       : undefined;
-    const changes: Record<string, unknown> =
-      g.mode === "in"
-        ? { start: c.start + dx, sourceIn: c.sourceIn + dx }
-        : g.mode === "out"
-          ? { sourceOut: c.sourceOut + dx }
-          : {
-              start: c.start + dx,
-              ...(destination ? { track: destination } : {}),
-              ...(destination && destTrack?.role !== "bgm" && c.duck
-                ? { duck: false }
-                : {}),
-            };
+    let changes: Record<string, unknown>;
+    if (g.mode === "in" || g.mode === "out") {
+      const newSourceIn = g.mode === "in" ? c.sourceIn + dx : c.sourceIn;
+      const newSourceOut = g.mode === "out" ? c.sourceOut + dx : c.sourceOut;
+      const newDur = Math.max(1, newSourceOut - newSourceIn);
+      const baseFades = effectiveClipFades({
+        ...c,
+        sourceIn: newSourceIn,
+        sourceOut: newSourceOut,
+      });
+      const clamped = clampFadesToDuration(
+        baseFades.fadeIn,
+        baseFades.fadeOut,
+        newDur,
+      );
+      changes =
+        g.mode === "in"
+          ? { start: c.start + dx, sourceIn: newSourceIn }
+          : { sourceOut: newSourceOut };
+      if (
+        c.envelope ||
+        clamped.fadeIn !== c.fadeIn ||
+        clamped.fadeOut !== c.fadeOut
+      ) {
+        changes.fadeIn = clamped.fadeIn;
+        changes.fadeOut = clamped.fadeOut;
+      }
+    } else {
+      changes = {
+        start: c.start + dx,
+        ...(destination ? { track: destination } : {}),
+        ...(destination && destTrack?.role !== "bgm" && c.duck
+          ? { duck: false }
+          : {}),
+      };
+    }
     void edit([{ type: "clip", id: c.id, set: changes }], g.revision);
   }
 
@@ -600,13 +868,22 @@ export default function Timeline({
   const assetDropTrackObj = assetDrop
     ? doc.tracks.find((t) => t.id === assetDrop.trackId)
     : undefined;
+  const activeSnap =
+    ghost &&
+    ghost.mode !== "fadeIn" &&
+    ghost.mode !== "fadeOut" &&
+    ghost.snap?.snapped
+      ? ghost.snap
+      : assetDrop?.snap?.snapped
+        ? assetDrop.snap
+        : null;
 
   return (
     <section
       className="timeline pane"
       style={{ "--row": rowHeight + "px" } as CSSProperties}
     >
-      <div className="timeline-tools">
+      <div className="timeline-tools" onMouseDown={preventButtonFocus}>
         <div className="section-title">
           <span className="status-dot aqua" />
           <h2>多轨时间轴</h2>
@@ -632,7 +909,7 @@ export default function Timeline({
           className={"marquee-tool " + (marquee.armed ? "active" : "")}
           aria-label="框选"
           aria-pressed={marquee.armed}
-          title="框选 · 可从轨道空白或片段上起拖"
+          title="框选 · 支持跨轨框选，可从轨道空白或片段上起拖"
           onClick={() => marquee.arm(!marquee.armed)}
         >
           <BoxSelect size={15} aria-hidden="true" />
@@ -651,11 +928,12 @@ export default function Timeline({
         <button
           type="button"
           className="gap-tool"
-          title="在播放头插入空白，所有音轨同步后移"
+          aria-label="插入空白…"
+          title="在播放头插入空白（支持全部音轨或仅指定音轨）"
           onClick={insertGap}
         >
           <BetweenHorizontalStart size={15} aria-hidden="true" />
-          插入空白…
+          <span className="gap-tool-text">插入空白…</span>
         </button>
         <button
           type="button"
@@ -678,6 +956,16 @@ export default function Timeline({
           selectedIds.length !== 1,
         )}
         {tool("吸附", Magnet, () => G(!snap), snap)}
+        {tool(
+          "跟随播放头",
+          LocateFixed,
+          onToggleFollow,
+          followPlayhead,
+          false,
+          followPlayhead
+            ? "跟随播放头：已开启 (F) · 播放中手动滚屏自动暂离"
+            : "跟随播放头：已关闭 (F) · 点击开启自动翻页",
+        )}
         <i />
         {tool(
           "撤销",
@@ -695,6 +983,18 @@ export default function Timeline({
         )}
         <span className="spacer" />
         {tool("缩小", ZoomOut, () => zoom(1))}
+        <input
+          type="range"
+          className="zoom-slider"
+          aria-label="时间轴缩放"
+          title={`时间轴缩放（${scaleLabel}）`}
+          min={0}
+          max={scales.length - 1}
+          step={1}
+          value={Math.max(0, scales.length - 1 - scales.indexOf(scale))}
+          onChange={(e) => zoomToIndex(scales.length - 1 - +e.target.value)}
+          onPointerUp={(e) => e.currentTarget.blur()}
+        />
         <span className="scale-tag">{scaleLabel}</span>
         {tool("放大", ZoomIn, () => zoom(-1))}
         {tool("适配全片", Maximize2, fitAll)}
@@ -702,7 +1002,7 @@ export default function Timeline({
 
       <div className="track-scroll" ref={scrollBox}>
         <div ref={box} className="timeline-body">
-          <div className="track-labels">
+          <div className="track-labels" onMouseDown={preventButtonFocus}>
             <div className="ruler-label">
               轨道 <span>混音控制</span>
             </div>
@@ -757,7 +1057,7 @@ export default function Timeline({
                     data-role="solo"
                     aria-label={t.name + " 独奏"}
                     aria-pressed={t.solo}
-                    title={t.name + " 独奏 (S)"}
+                    title={t.name + " 独奏 (Shift+S)"}
                     className={t.solo ? "sel" : ""}
                     onClick={() =>
                       void edit([
@@ -838,7 +1138,13 @@ export default function Timeline({
               )}
             </div>
 
-            <div className="hits">
+            <div
+              className="hits"
+              onPointerDownCapture={marquee.begin}
+              onPointerMove={marquee.move}
+              onPointerUp={marquee.finish}
+              onPointerCancel={marquee.cancel}
+            >
               {doc.tracks.map((t, trackIdx) => {
                 const audible = isTrackAudible(t, doc.tracks);
                 const isDropTarget =
@@ -869,16 +1175,18 @@ export default function Timeline({
                     }}
                     onDragOver={(e) => {
                       e.preventDefault();
-                      const at = sampleFromClientX(
+                      const rawAt = sampleFromClientX(
                         e.clientX,
                         e.currentTarget.getBoundingClientRect().left,
                         false,
                       );
+                      const snappedRes = snapTime(rawAt, []);
                       setAssetDrop({
                         trackId: t.id,
-                        sample: at,
+                        sample: Math.max(0, snappedRes.sample),
                         clientX: e.clientX,
                         clientY: e.clientY,
+                        snap: snappedRes,
                       });
                     }}
                     onDragLeave={(e) => {
@@ -892,21 +1200,16 @@ export default function Timeline({
                       e.preventDefault();
                       setAssetDrop(null);
                       const a = e.dataTransfer.getData("asset");
-                      if (a)
-                        add(
-                          a,
-                          t.id,
-                          sampleFromClientX(
-                            e.clientX,
-                            e.currentTarget.getBoundingClientRect().left,
-                            false,
-                          ),
+                      if (a) {
+                        const rawAt = sampleFromClientX(
+                          e.clientX,
+                          e.currentTarget.getBoundingClientRect().left,
+                          false,
                         );
+                        const snappedRes = snapTime(rawAt, []);
+                        add(a, t.id, Math.max(0, snappedRes.sample));
+                      }
                     }}
-                    onPointerDownCapture={(e) => marquee.begin(e, t.id)}
-                    onPointerMove={marquee.move}
-                    onPointerUp={marquee.finish}
-                    onPointerCancel={marquee.cancel}
                   >
                     {visible
                       .filter((c) => c.track === t.id)
@@ -930,14 +1233,39 @@ export default function Timeline({
                         const fullW = Math.max(1, right - left);
                         const localStart = left - visLeft;
                         const localEnd = right - visLeft;
-                        const clipDur = Math.max(0, c.sourceOut - c.sourceIn);
+
+                        const previewSourceIn =
+                          g?.mode === "in" ? c.sourceIn + g.dx : c.sourceIn;
+                        const previewSourceOut =
+                          g?.mode === "out" ? c.sourceOut + g.dx : c.sourceOut;
+                        const clipDur = Math.max(
+                          0,
+                          previewSourceOut - previewSourceIn,
+                        );
+                        const baseFades = effectiveClipFades(
+                          g?.mode === "in" || g?.mode === "out"
+                            ? {
+                                ...c,
+                                sourceIn: previewSourceIn,
+                                sourceOut: previewSourceOut,
+                              }
+                            : c,
+                        );
+                        const clampedBase =
+                          g?.mode === "in" || g?.mode === "out"
+                            ? clampFadesToDuration(
+                                baseFades.fadeIn,
+                                baseFades.fadeOut,
+                                clipDur,
+                              )
+                            : baseFades;
                         const effFadeIn = Math.min(
                           clipDur,
                           Math.max(
                             0,
                             g?.mode === "fadeIn" && g.fadeValue !== undefined
                               ? g.fadeValue
-                              : c.fadeIn,
+                              : clampedBase.fadeIn,
                           ),
                         );
                         const effFadeOut = Math.min(
@@ -946,7 +1274,7 @@ export default function Timeline({
                             0,
                             g?.mode === "fadeOut" && g.fadeValue !== undefined
                               ? g.fadeValue
-                              : c.fadeOut,
+                              : clampedBase.fadeOut,
                           ),
                         );
                         const fadeInPx = Math.min(fullW, effFadeIn / scale);
@@ -988,14 +1316,72 @@ export default function Timeline({
                           badges.push({ text: "淡化", title: fadeBadgeTitle });
                         }
 
-                        const fadeInHandleLeft =
-                          fadeInPx > 6
-                            ? Math.max(6, Math.min(clipW - 17, fadeInPx - 5.5))
-                            : 6;
-                        const fadeOutHandleRight =
-                          fadeOutPx > 6
-                            ? Math.max(6, Math.min(clipW - 17, fadeOutPx - 5.5))
-                            : 6;
+                        // B8: viewport-relative visibility, continuous mapping without deadzone, non-overlapping meeting
+                        const fadeInEndLocal = localStart + fadeInPx;
+                        const fadeOutStartLocal = localEnd - fadeOutPx;
+                        const showFadeInHandle =
+                          clipW >= 48 &&
+                          fadeInEndLocal >= 0 &&
+                          fadeInEndLocal <= clipW;
+                        const showFadeOutHandle =
+                          clipW >= 48 &&
+                          fadeOutStartLocal >= 0 &&
+                          fadeOutStartLocal <= clipW;
+                        const fadeGapPx = fadeOutStartLocal - fadeInEndLocal;
+                        let fadeInHandleLeft: number;
+                        let fadeOutHandleLeft: number;
+                        if (fadeGapPx < 12) {
+                          fadeInHandleLeft = fadeInEndLocal - 11;
+                          fadeOutHandleLeft = fadeOutStartLocal;
+                        } else {
+                          if (fadeInPx <= 0) {
+                            fadeInHandleLeft = localStart + 6;
+                          } else if (fadeInPx < 24) {
+                            const ratio = fadeInPx / 24;
+                            fadeInHandleLeft =
+                              localStart +
+                              fadeInPx +
+                              6 * (1 - ratio) -
+                              5.5 * ratio;
+                          } else {
+                            fadeInHandleLeft = fadeInEndLocal - 5.5;
+                          }
+                          if (fadeOutPx <= 0) {
+                            fadeOutHandleLeft = localEnd - 17;
+                          } else if (fadeOutPx < 24) {
+                            const ratio = fadeOutPx / 24;
+                            fadeOutHandleLeft =
+                              localEnd -
+                              fadeOutPx -
+                              11 -
+                              6 * (1 - ratio) +
+                              5.5 * ratio;
+                          } else {
+                            fadeOutHandleLeft = fadeOutStartLocal - 5.5;
+                          }
+                        }
+                        fadeInHandleLeft = Math.max(
+                          0,
+                          Math.min(clipW - 11, fadeInHandleLeft),
+                        );
+                        fadeOutHandleLeft = Math.max(
+                          0,
+                          Math.min(clipW - 11, fadeOutHandleLeft),
+                        );
+                        if (
+                          showFadeInHandle &&
+                          showFadeOutHandle &&
+                          fadeInHandleLeft + 11 > fadeOutHandleLeft
+                        ) {
+                          if (fadeInHandleLeft + 11 <= clipW - 11) {
+                            fadeOutHandleLeft = fadeInHandleLeft + 11;
+                          } else {
+                            fadeInHandleLeft = Math.max(
+                              0,
+                              fadeOutHandleLeft - 11,
+                            );
+                          }
+                        }
 
                         return (
                           <div
@@ -1202,7 +1588,7 @@ export default function Timeline({
                                   )}
                               </div>
                             )}
-                            {left >= 0 && clipW >= 28 && (
+                            {showFadeInHandle && (
                               <b
                                 className={
                                   "fade-handle in" +
@@ -1218,26 +1604,29 @@ export default function Timeline({
                                 onPointerDown={(e) => down(e, c, "fadeIn")}
                                 onDoubleClick={(e) => {
                                   e.stopPropagation();
-                                  if (c.fadeIn > 0) {
+                                  if (baseFades.fadeIn > 0 || c.envelope) {
                                     void edit([
                                       {
                                         type: "clip",
                                         id: c.id,
-                                        set: { fadeIn: 0 },
+                                        set: {
+                                          fadeIn: 0,
+                                          fadeOut: baseFades.fadeOut,
+                                        },
                                       },
                                     ]);
                                   }
                                 }}
                               />
                             )}
-                            {right <= width && clipW >= 28 && (
+                            {showFadeOutHandle && (
                               <b
                                 className={
                                   "fade-handle out" +
                                   (effFadeOut > 0 ? " has-fade" : "") +
                                   (g?.mode === "fadeOut" ? " dragging" : "")
                                 }
-                                style={{ right: fadeOutHandleRight }}
+                                style={{ left: fadeOutHandleLeft, right: "auto" }}
                                 title={
                                   effFadeOut > 0
                                     ? `淡出 ${(effFadeOut / RATE).toFixed(2)}s（拖动调整，双击归零）`
@@ -1246,12 +1635,15 @@ export default function Timeline({
                                 onPointerDown={(e) => down(e, c, "fadeOut")}
                                 onDoubleClick={(e) => {
                                   e.stopPropagation();
-                                  if (c.fadeOut > 0) {
+                                  if (baseFades.fadeOut > 0 || c.envelope) {
                                     void edit([
                                       {
                                         type: "clip",
                                         id: c.id,
-                                        set: { fadeOut: 0 },
+                                        set: {
+                                          fadeIn: baseFades.fadeIn,
+                                          fadeOut: 0,
+                                        },
                                       },
                                     ]);
                                   }
@@ -1283,20 +1675,20 @@ export default function Timeline({
                         }}
                       />
                     )}
-                    {marquee.bounds?.track === t.id && (
-                      <div
-                        className="marquee-rect"
-                        style={{
-                          left: marquee.bounds.left,
-                          top: marquee.bounds.top,
-                          width: marquee.bounds.width,
-                          height: marquee.bounds.height,
-                        }}
-                      />
-                    )}
                   </div>
                 );
               })}
+              {marquee.bounds && (
+                <div
+                  className="marquee-rect"
+                  style={{
+                    left: marquee.bounds.left,
+                    top: marquee.bounds.top,
+                    width: marquee.bounds.width,
+                    height: marquee.bounds.height,
+                  }}
+                />
+              )}
             </div>
 
             {region && (
@@ -1313,6 +1705,15 @@ export default function Timeline({
                 }}
               />
             )}
+            {activeSnap && (
+              <div
+                className={"snap-guide kind-" + (activeSnap.kind ?? "grid")}
+                data-snap-kind={activeSnap.kind}
+                data-snap-sample={activeSnap.sample}
+                data-snap-label={activeSnap.label}
+                style={{ left: (activeSnap.sample - off) / scale }}
+              />
+            )}
             <div className="playhead" style={{ left: (pos - off) / scale }} />
           </div>
         </div>
@@ -1326,7 +1727,12 @@ export default function Timeline({
           min="0"
           max={Math.max(1, maxOff)}
           value={off}
-          onChange={(e) => O(+e.target.value)}
+          disabled={maxOff === 0}
+          onChange={(e) => {
+            if (playingRef.current) manualPanPaused.current = true;
+            O(+e.target.value);
+          }}
+          onPointerUp={(e) => e.currentTarget.blur()}
         />
         <small>
           {clock(off, false)} – {clock(Math.min(off + span, len), false)}
@@ -1337,7 +1743,7 @@ export default function Timeline({
         <div
           className="drag-tooltip"
           style={{
-            left: Math.min(window.innerWidth - 180, ghost.clientX + 14),
+            left: Math.min(window.innerWidth - 260, ghost.clientX + 14),
             top: Math.max(10, ghost.clientY - 30),
           }}
         >
@@ -1345,19 +1751,22 @@ export default function Timeline({
             ? `淡入 ${((ghost.fadeValue ?? 0) / RATE).toFixed(2)}s`
             : ghost.mode === "fadeOut"
               ? `淡出 ${((ghost.fadeValue ?? 0) / RATE).toFixed(2)}s`
-              : `${clock(ghost.previewSample)}${ghostTrackObj ? ` · ${ghostTrackObj.name}` : ""}`}
+              : `${clock(ghost.previewSample)}${ghostTrackObj ? ` · ${ghostTrackObj.name}` : ""}${ghost.snap?.snapped && ghost.snap.label ? ` · 吸附 ${ghost.snap.label}` : ""}`}
         </div>
       )}
       {assetDrop && (
         <div
           className="drag-tooltip"
           style={{
-            left: Math.min(window.innerWidth - 180, assetDrop.clientX + 14),
+            left: Math.min(window.innerWidth - 260, assetDrop.clientX + 14),
             top: Math.max(10, assetDrop.clientY - 30),
           }}
         >
           {clock(assetDrop.sample)}
           {assetDropTrackObj ? ` · ${assetDropTrackObj.name}` : ""}
+          {assetDrop.snap?.snapped && assetDrop.snap.label
+            ? ` · 吸附 ${assetDrop.snap.label}`
+            : ""}
         </div>
       )}
     </section>

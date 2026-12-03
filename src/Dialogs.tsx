@@ -22,6 +22,7 @@ import {
   Settings,
   clock,
   duration,
+  effectiveClipFades,
   formatSec3,
   formatTimecode,
   isTrackAudible,
@@ -82,6 +83,7 @@ export function Dialogs(p: Props) {
         ? p.gapTrackId
         : p.clip?.track ?? p.doc.tracks[0]?.id ?? ""),
   );
+  const [gapTrackNotice, setGapTrackNotice] = useState("");
   const [clipDuck, setClipDuck] = useState(!!p.clip?.duck);
   const [target, A] = useState(p.asset?.id ?? "");
   const [library, Lib] = useState<Asset[]>([]);
@@ -94,17 +96,46 @@ export function Dialogs(p: Props) {
   });
 
   // Track initial clip formatted strings so unmodified time inputs preserve exact samples
-  const [initialClipTimes] = useState(() =>
-    p.clip
-      ? {
-          start: formatTimecode(p.clip.start),
-          sourceIn: formatTimecode(p.clip.sourceIn),
-          sourceOut: formatTimecode(p.clip.sourceOut),
-          fadeIn: formatSec3(p.clip.fadeIn),
-          fadeOut: formatSec3(p.clip.fadeOut),
-        }
-      : null,
-  );
+  const [initialClipTimes] = useState(() => {
+    if (!p.clip) return null;
+    const eff = effectiveClipFades(p.clip);
+    return {
+      start: formatTimecode(p.clip.start),
+      sourceIn: formatTimecode(p.clip.sourceIn),
+      sourceOut: formatTimecode(p.clip.sourceOut),
+      fadeIn: formatSec3(eff.fadeIn),
+      fadeOut: formatSec3(eff.fadeOut),
+      effFadeIn: eff.fadeIn,
+      effFadeOut: eff.fadeOut,
+    };
+  });
+
+  useEffect(() => {
+    if (p.type !== "gap" || gapScope !== "track") return;
+    if (p.doc.tracks.some((t) => t.id === gapTargetTrack)) return;
+    if (p.doc.tracks.length > 0) {
+      const fallback = p.doc.tracks[0];
+      setGapTargetTrack(fallback.id);
+      setGapTrackNotice(
+        `原目标音轨已在外部被删除，已自动回退至「${fallback.name}」`,
+      );
+    } else {
+      setGapScope("all");
+      setGapTargetTrack("");
+      setGapTrackNotice("工程已无音轨，已自动切换至全部音轨范围");
+    }
+  }, [p.type, gapScope, gapTargetTrack, p.doc.tracks]);
+
+  useEffect(() => {
+    if (p.type !== "inspect" || !p.clip) return;
+    if (!p.doc.tracks.some((t) => t.id === selectedTrack)) {
+      T(
+        p.doc.tracks.some((t) => t.id === p.clip!.track)
+          ? p.clip.track
+          : (p.doc.tracks[0]?.id ?? ""),
+      );
+    }
+  }, [p.type, p.clip, selectedTrack, p.doc.tracks]);
 
   const attribution = Object.fromEntries(
     Object.entries(credit).filter(([, v]) => v.trim()),
@@ -339,8 +370,13 @@ export function Dialogs(p: Props) {
                 </select>
               </label>
             )}
-            <p>
-              {gapScope === "all" ? (
+                {gapTrackNotice && (
+                  <p className="field-warn" role="status">
+                    {gapTrackNotice}
+                  </p>
+                )}
+                <p>
+                  {gapScope === "all" ? (
                 <>
                   从播放头 <strong>{clock(p.position)}</strong>{" "}
                   起，所有音轨同步后移，包括静音和独奏轨。跨过播放头的片段将在此处分割。
@@ -746,11 +782,22 @@ export function Dialogs(p: Props) {
           </form>
         )}
 
+        {p.type === "inspect" && !c && (
+          <div className="deleted-notice" role="status">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <p>该片段已在最新工程版本中被删除。</p>
+            <button type="button" className="primary" onClick={p.close}>
+              关闭
+            </button>
+          </div>
+        )}
+
         {p.type === "inspect" && c && initialClipTimes && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const v = form(e);
+              const eff = effectiveClipFades(c);
               const changes: Record<string, unknown> = {
                 name: v.name,
                 track: selectedTrack,
@@ -767,7 +814,12 @@ export function Dialogs(p: Props) {
               for (const k of timeKeys) {
                 const rawVal = (v[k] ?? "").trim();
                 if (rawVal === initialClipTimes[k]) {
-                  changes[k] = c[k];
+                  changes[k] =
+                    k === "fadeIn"
+                      ? eff.fadeIn
+                      : k === "fadeOut"
+                        ? eff.fadeOut
+                        : c[k];
                 } else {
                   const parsed = parseTimeToSamples(rawVal);
                   if (parsed === null) {
@@ -781,8 +833,18 @@ export function Dialogs(p: Props) {
               changes.normalize = v.normalize === "on";
               changes.duck = clipIsBgm ? clipDuck : false;
 
+              const fadeOrTrimChanged =
+                changes.sourceIn !== c.sourceIn ||
+                changes.sourceOut !== c.sourceOut ||
+                changes.fadeIn !== eff.fadeIn ||
+                changes.fadeOut !== eff.fadeOut;
+
               for (const k of Object.keys(changes)) {
-                if (changes[k] === c[k as keyof Clip]) delete changes[k];
+                if (k === "fadeIn" || k === "fadeOut") {
+                  if (!fadeOrTrimChanged) delete changes[k];
+                } else if (changes[k] === c[k as keyof Clip]) {
+                  delete changes[k];
+                }
               }
               void wrap(async (rev) => {
                 if (Object.keys(changes).length)

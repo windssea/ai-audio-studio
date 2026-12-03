@@ -1,6 +1,5 @@
 import { PointerEvent, useRef, useState } from "react";
 type Bounds = {
-  track: string;
   left: number;
   top: number;
   width: number;
@@ -16,19 +15,20 @@ export function useMarquee(
   const [armed, arm] = useState(false),
     [bounds, draw] = useState<Bounds | null>(null);
   const drag = useRef<{
-    track: string;
     x: number;
     y: number;
     active: boolean;
     pointer: number;
   } | null>(null);
-  function begin(e: PointerEvent<HTMLDivElement>, track: string) {
-    if (e.button !== 0 || (!armed && e.target !== e.currentTarget)) return;
+  function begin(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!armed && target?.closest(".clip")) return;
+    if (!target?.closest(".lane")) return;
     e.stopPropagation();
     e.preventDefault();
     const r = e.currentTarget.getBoundingClientRect();
     drag.current = {
-      track,
       x: e.clientX - r.left,
       y: e.clientY - r.top,
       active: false,
@@ -49,7 +49,6 @@ export function useMarquee(
       right = Math.max(g.x, x),
       bottom = Math.max(g.y, y);
     draw({
-      track: g.track,
       left,
       top,
       width: Math.max(1, right - left),

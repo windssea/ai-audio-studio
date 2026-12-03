@@ -61,12 +61,22 @@ export function ContextMenu({
     left: 0,
     top: 0,
   });
+  const closeSubTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSubTimer = () => {
+    if (closeSubTimer.current !== null) {
+      clearTimeout(closeSubTimer.current);
+      closeSubTimer.current = null;
+    }
+  };
 
   useEffect(() => {
+    clearSubTimer();
     const enabled = enabledIndices(menu.items);
     setActive(enabled[0] ?? -1);
     setOpenSub(null);
     setSubActive(-1);
+    return () => clearSubTimer();
   }, [menu]);
 
   useLayoutEffect(() => {
@@ -269,11 +279,16 @@ export function ContextMenu({
               onMouseEnter={() => {
                 if (!item.disabled) setActive(idx);
                 if (hasSub && !item.disabled) {
+                  clearSubTimer();
                   setOpenSub(idx);
                   setSubActive(-1);
-                } else {
-                  setOpenSub(null);
-                  setSubActive(-1);
+                } else if (openSub !== null) {
+                  clearSubTimer();
+                  closeSubTimer.current = setTimeout(() => {
+                    closeSubTimer.current = null;
+                    setOpenSub(null);
+                    setSubActive(-1);
+                  }, 160);
                 }
               }}
               onClick={() => {
@@ -317,6 +332,7 @@ export function ContextMenu({
           role="menu"
           className="ctx-menu ctx-submenu"
           style={{ left: subPos.left, top: subPos.top }}
+          onMouseEnter={() => clearSubTimer()}
           onContextMenu={(e) => e.preventDefault()}
         >
           {subItems.map((sub, sIdx) => {

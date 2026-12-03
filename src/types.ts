@@ -159,6 +159,7 @@ export interface Clip {
   pan: number;
   fadeIn: number;
   fadeOut: number;
+  envelope?: [number, number, number, number];
   denoise: boolean;
   normalize: boolean;
   duck: boolean;
@@ -186,6 +187,53 @@ export interface Settings {
 }
 export type Op = Record<string, unknown>;
 export const end = (c: Clip) => c.start + c.sourceOut - c.sourceIn;
+export function effectiveClipFades(c: Clip): {
+  fadeIn: number;
+  fadeOut: number;
+} {
+  const clipDur = Math.max(0, c.sourceOut - c.sourceIn);
+  if (!c.envelope) {
+    return {
+      fadeIn: Math.min(clipDur, Math.max(0, c.fadeIn)),
+      fadeOut: Math.min(clipDur, Math.max(0, c.fadeOut)),
+    };
+  }
+  const [first, last, fi, fo] = c.envelope;
+  const fadeInEnd = first + Math.max(0, fi);
+  const fadeOutStart = last - Math.max(0, fo);
+  const effIn =
+    fi > 0 && c.sourceIn < fadeInEnd
+      ? Math.max(0, Math.min(c.sourceOut, fadeInEnd) - c.sourceIn)
+      : 0;
+  const effOut =
+    fo > 0 && c.sourceOut > fadeOutStart
+      ? Math.max(0, c.sourceOut - Math.max(c.sourceIn, fadeOutStart))
+      : 0;
+  return {
+    fadeIn: Math.min(clipDur, Math.round(effIn)),
+    fadeOut: Math.min(clipDur, Math.round(effOut)),
+  };
+}
+export function clampFadesToDuration(
+  fadeIn: number,
+  fadeOut: number,
+  dur: number,
+): { fadeIn: number; fadeOut: number } {
+  const d = Math.max(0, Math.round(dur));
+  const fi = Math.max(0, Math.round(fadeIn));
+  const fo = Math.max(0, Math.round(fadeOut));
+  if (fi + fo <= d) return { fadeIn: fi, fadeOut: fo };
+  if (d <= 0) return { fadeIn: 0, fadeOut: 0 };
+  const total = fi + fo;
+  const nextIn = Math.floor((fi * d) / total);
+  const nextOut = Math.min(fo, d - nextIn);
+  return { fadeIn: nextIn, fadeOut: nextOut };
+}
+export function formatAssetDuration(samples: number): string {
+  const s = Math.max(0, samples) / RATE;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  return clock(samples, false);
+}
 export const duration = (d: Doc) =>
   d.clips.reduce(
     (length, clip) => Math.max(length, end(clip)),
