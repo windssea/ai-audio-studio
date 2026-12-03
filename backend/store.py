@@ -202,7 +202,9 @@ def split_clip(c, at):
         raise ValueError("请将播放头置于片段内部")
     cut = c["sourceIn"] + at - c["start"]
     # Fades and normalization keep their original source reference on both sides.
-    env = c.get("envelope") or [c["sourceIn"], c["sourceOut"], c["fadeIn"], c["fadeOut"]]
+    env = c.get("envelope") or [
+        c["sourceIn"], c["sourceOut"], c["fadeIn"], c["fadeOut"]
+    ]
     right = {**c, "id": uid(), "start": at, "sourceIn": cut, "envelope": list(env)}
     c.update(sourceOut=cut, envelope=list(env))
     return right
@@ -434,7 +436,8 @@ def end(c):
 
 
 def duration(doc):
-    return max(doc.get("minimumDuration", 0), max((end(c) for c in doc["clips"]), default=0))
+    last_clip = max((end(c) for c in doc["clips"]), default=0)
+    return max(doc.get("minimumDuration", 0), last_clip)
 
 
 def check(doc, revision):
@@ -459,8 +462,7 @@ def commit(pid, revision, ops, actor):
             if not doc[source]:
                 raise ValueError("没有可恢复的编辑")
             doc[dest].append(before)
-            restored = doc[source].pop()
-            doc.update(snap(restored))
+            doc.update({"minimumDuration": 0, **doc[source].pop()})
         else:
             for op in ops:
                 modify(doc, op)

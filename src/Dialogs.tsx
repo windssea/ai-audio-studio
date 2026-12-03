@@ -169,18 +169,34 @@ export function Dialogs(p: Props) {
                 void wrap(async () => {
                   if (!Number.isSafeInteger(duration) || duration < 1)
                     throw Error("请输入正秒数，取整后须至少为一个采样");
-                  await p.edit([{ type: "insert-gap", at: p.position, duration }], rev);
+                  await p.edit(
+                    [{ type: "insert-gap", at: p.position, duration }],
+                    rev,
+                  );
                   p.close();
                 });
               }}
             >
-              <p>从播放头 <strong>{clock(p.position)}</strong> 起，所有音轨同步后移，包括静音和独奏轨。跨过播放头的片段将在此处分割。</p>
+              <p>
+                从播放头 <strong>{clock(p.position)}</strong> 起，所有音轨同步后移，包括静音和独奏轨。
+                跨过播放头的片段将在此处分割。
+              </p>
               <label>
                 空白时长（秒）
-                <input name="seconds" type="number" min="0" step="any" defaultValue="2"
-                  required autoFocus onFocus={(e) => e.target.select()} />
+                <input
+                  name="seconds"
+                  type="number"
+                  min="0"
+                  step="any"
+                  defaultValue="2"
+                  required
+                  autoFocus
+                  onFocus={(e) => e.target.select()}
+                />
               </label>
-              <button className="primary" disabled={busy}>插入空白</button>
+              <button className="primary" disabled={busy}>
+                插入空白
+              </button>
             </form>
           )}
           {p.type === "import" && (

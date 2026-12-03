@@ -220,6 +220,22 @@ node $tool get 1 --out $media
 - 音频处理默认旁路。降噪采用 FFmpeg 自适应频谱降噪；标准化使用实际测得的综合响度和真峰值，目标 −16 LUFS、峰值上限 −1 dBTP；可将 BGM 片段设为随可听对白自动闪避。片段属性中的“识别人声”显示本地 Whisper 输出的成片时间与识别文字。
 - 找音效支持本地库、Freesound、Openverse。外部 Agent 可按多个关键词和期望时长匹配已有声音。导入和版权清单记录作者、来源页、许可证、许可链接与实际采用的预览或原件。
 
+### 从播放头插入空白
+
+在时间标尺上点到上一句的句尾，点 **多轨时间轴 → 插入空白…**。确认播放头时码，输入时长（默认 `2` 秒，也可填 `0.25`），再点 **插入空白**。所有音轨一起编辑，包括静音轨、独奏轨和同用途的多条轨。按空格可从插入点试听，点 **撤销** 或按 **Ctrl/Cmd+Z** 一次即可恢复整次编辑；点 **重做** 可重新插入。
+
+例如在 **00:12.500** 留 2 秒，恰好在这里结束的上一句保持原位，原来从 **00:12.500** 开始的下一句移到 **00:14.500**，原来 **00:13.250** 的提示音移到 **00:15.250**。跨过插入点的背景音会分成两段，右段从原来的源采样和淡化位置接续。母带与分轨在这 96,000 帧内都是静音。要保留自然的房间底声，可在空白上另铺一段环境音。片尾也能插入空白，保存、重开和导出都保留这段时长。
+
+Codex 可在仓库根目录执行同一编辑。将 `$projectId` 设为实际工程 ID，`--at` 和 `--seconds` 的单位都是秒。
+
+```powershell
+$doc = .\studio.cmd read $projectId | ConvertFrom-Json
+$gap = .\studio.cmd insert-gap $projectId --at 12.5 --seconds 2 --revision $doc.revision | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw $gap.message }
+# 如需撤销本次插入
+.\studio.cmd undo $projectId --revision $gap.revision
+```
+
 ## 在同一工程继续编排
 
 例如，为刚才的对白草稿加入一条已录好的环境音。工程 ID 可从上一步输出的 `projectId` 或 `.\studio.cmd projects` 获得。先引用真实文件，再用接口返回的素材 ID 和轨道 ID 编排。下例从零点铺环境音，到对白结尾或素材结尾为止。实际节目应按场景决定起止与音量。
@@ -250,6 +266,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 引用本机素材 | `import-asset 文件路径`，来自 free-audio 的文件加 `--free-audio` 从相邻清单读取署名 |
 | 片段移动、分割 | `move 工程ID 片段ID --at 成片秒数 --revision 版本`，或 `split` 同参数 |
 | 整组平移 | edit 数组中使用 `{"type":"clips.move","ids":["片段A","片段B"],"delta":24000}` |
+| 所有音轨插入空白 | `insert-gap 工程ID --at 12.5 --seconds 0.25 --revision 版本`，等价操作为 `{"type":"insert-gap","at":600000,"duration":12000}` |
 | 音轨管理 | `track-add 工程ID --role ambience --name 雨声 --revision 版本`；track-rename、track-move（从零计数的 --index）、track-delete 均接收音轨 ID |
 | 调整混音 | `gain` 支持 --db 绝对值、--delta 相对值；track 操作的 set 接受 muted、solo、gain、pan、name |
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |
@@ -268,6 +285,8 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 跨机继续某次制作时，另行交接有权共享的媒体和时间轴副本。例如将原件放在副本旁的 `media/` 中，把**副本**里每个 `assets[id].path` 对应到 `media/文件名`，再执行 `.\studio.cmd open <副本路径>`。核对返回的新工程 ID、轨道数及开头和结尾的试听。只克隆 Git 仓库即可建立新节目；重开某个旧节目还需取得它实际引用的素材。
 
 ## 复现验收
+
+验证「插入空白」时，先在独立端口启动已构建的工作台，再运行 `.\.venv\Scripts\python.exe tests\verify_insert_gap.py --url http://127.0.0.1:17862`（端口换成实际值）。脚本新建七轨工程，使用本机 Chrome 打开两个编辑器，逐帧比较母带和分轨，读回 OTIO，并将截图、工程副本和结果写入 `test-results/insert-gap-工程ID/`。
 
 | 要验证的功能 | 从已初始化的仓库根目录运行 |
 | --- | --- |
