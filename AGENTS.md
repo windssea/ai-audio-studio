@@ -2,8 +2,9 @@
 
 接到制作任务时先读 [README 的初始化、素材导入和交付流程](README.md)，再按任务选择下方 Skill。仓库可以独立克隆。台本和源媒体由制作者在本机提供，实际路径以本次任务为准。使用已有工程时从真实工程 ID 读取当前轨道和片段；新任务可用 [first_edit.py](examples/first_edit.py) 建立可试听的独立草稿。
 
-按 [专业剪辑首选方案](README.md#专业剪辑首选方案) 选择制作工具。从当前克隆的 `.agents/skills/` 读取对应 Skill。原有十个 Skill（五个制作工具 + 五个工作台接口）全部保留，并新增两个 ASMR 专属 Skill：
+按 [专业剪辑首选方案](README.md#专业剪辑首选方案) 选择制作工具。从当前克隆的 `.agents/skills/` 读取对应 Skill。原有十个 Skill（五个制作工具 + 五个工作台接口）与两个 ASMR 专属 Skill 全部保留，并新增台本规范化入口 Skill（共十三个项目级 Skill）：
 
+- [audio-script-standardizer](.agents/skills/audio-script-standardizer/SKILL.md) 拿到任何台本时先运行 `scripts/check_script.py <台本路径> --json` 校验规范；若退出码为 `2` 则按 v1.1 标准方案非破坏性改写为 `<原名>_制作台本.md` 并复检至 `0`，再进入录音或工作台多轨剪辑。
 - [ffmpeg-skill](.agents/skills/ffmpeg-skill/SKILL.md) 探测、裁切和转换音频，使用本目录的 Python 脚本。
 - [audio-production-skill](.agents/skills/audio-production-skill/SKILL.md) 按给定参数执行后期请求。使用随附的 `run.py`，它默认加载同仓的 FFmpeg Skill。
 - [free-audio](.agents/skills/free-audio/SKILL.md) 通过 Openverse 找素材，下载后保留清单，执行 `.\studio.cmd import-asset <声音路径> --free-audio` 获得可用于编排的素材 ID。
@@ -14,7 +15,7 @@
 
 普通处理分轨可以用 `.\studio.cmd import-asset <分轨路径>` 登记。查找声音时参照 [找素材、试听与调用 Skill 的示例](README.md#如何查找素材和调用-skill)，在交付记录里保留实际使用的工具和素材来源。
 
-以对白为主的节目先做台本与录音校对，再编排环境、拟音和配乐。把不确定的台词或剪点记为带时间码的待听审项。报告中分清实际试听、转写推断和数值检测，提供成片、工程版本与已核验的导出文件。[技术方案与制作流程](docs/TECHNICAL_PLAN.md)
+接到台本时先用 `audio-script-standardizer` 校验并在不合规时非破坏性标准化为制作台本；以对白为主的节目随后做台本与录音校对，再编排环境、拟音和配乐。把不确定的台词或剪点记为带时间码的待听审项。报告中分清实际试听、转写推断和数值检测，提供成片、工程版本与已核验的导出文件。[技术方案与制作流程](docs/TECHNICAL_PLAN.md)
 
 在当前 Windows 仓库中运行 `& '.\Start Studio.cmd' -NoBrowser`，然后调用 `.\studio.cmd`。CLI 使用工作台的本机 HTTP 接口。命令输出 JSON，正常返回码为 0，版本冲突返回码为 3。先运行 `.\studio.cmd projects` 选定工程，再运行 `.\studio.cmd read $id` 获取当前 revision、轨道和片段 ID。浏览器的工程管理窗口也显示工程 ID。
 

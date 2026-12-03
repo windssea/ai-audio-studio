@@ -19,7 +19,7 @@
 
 ### 外部成果怎样回到工作台
 
-1. **确定 Skill 版本。** 仓库分发十二个项目级 Skill（保留原有十个制作/工作台 Skill，新增 `asmr-audio-optimizer` 与 `asmr-foley-designer`）。剪辑与后期使用随仓固定的 kajisho5 配套实现；`audio-production-skill/run.py` 自动定位相邻的 `ffmpeg-skill`。`free-audio` 使用 Node.js；WhisperX 独立安装语音运行环境，DeepFilterNet 拉取固定版本的 CPU 引擎和模型。按本地 `SKILL.md` 选用参数，记录版本和产物路径。通过 `studio.cmd import-asset` 将处理文件登记到素材库，衍生文件可用 `--derived-from` 带入原素材授权，在线音效使用 `--free-audio`。[版本、许可证与本仓改动](LICENSES.md#随仓分发的-agent-skill) · [项目 Skill](../AGENTS.md)
+1. **确定 Skill 版本。** 仓库分发十三个项目级 Skill（保留原有十个制作/工作台 Skill 与 `asmr-audio-optimizer`、`asmr-foley-designer`，新增 `audio-script-standardizer` 台本规范化入口）。剪辑与后期使用随仓固定的 kajisho5 配套实现；`audio-production-skill/run.py` 自动定位相邻的 `ffmpeg-skill`。`free-audio` 使用 Node.js；`audio-script-standardizer` 仅依赖 Python 标准库；WhisperX 独立安装语音运行环境，DeepFilterNet 拉取固定版本的 CPU 引擎和模型。按本地 `SKILL.md` 选用参数，记录版本和产物路径。通过 `studio.cmd import-asset` 将处理文件登记到素材库，衍生文件可用 `--derived-from` 带入原素材授权，在线音效使用 `--free-audio`。[版本、许可证与本仓改动](LICENSES.md#随仓分发的-agent-skill) · [项目 Skill](../AGENTS.md)
 2. **保留识别的时间基准。** WhisperX 分析完整原录音时，先把词的源时间换成 `round(源秒 × 48000)`，仅处理与片段 `[sourceIn, sourceOut)` 相交的区间。成片坐标为 `start + 源采样点 - sourceIn`。例如片段使用源 12–18 秒并放在成片 30 秒，源第 14.25 秒的词对应成片 32.25 秒。识别输入若是截取的小段，先补上这段在源文件中的偏移。缺少对齐时间、多人抢话或说话人存疑的位置留作听审。[WhisperX 对齐与分人说明](https://github.com/m-bain/whisperX)
 3. **检查处理分轨的对齐。** DeepFilterNet 或后期 Skill 输出单独的处理文件，保留全轨处理或截取区间的原始起点。用 ffprobe 核对声道、采样率和时长，并在开头及结尾对比可辨认的辅音或瞬态。发现固定延迟时先量出偏移，再补偿并复核；首尾偏移不一致时检查导出时钟。把处理版注册为新素材，原版和处理版交替独奏，以相近响度听句尾、齿音和房间底声，正式混音只启用选定版本。
 4. **把声效及出处一起登记。** `free-audio` 下载的文件或 Sonniss/CC0 本地素材，通过 `POST /api/assets/path` 传入绝对文件路径及 `attribution` 中的作者、提供方、来源、许可和许可链接。使用返回的素材 `id` 将片段放到实际轨道，再导出 `licenses` 核对所用条目。Sonniss 原声文件的独立分发受其条款限制；交接工程源媒体时按具体素材取得时的许可处理。[工作台导入示例](../README.md) · [Sonniss 许可](https://sonniss.com/gdc-bundle-license/)
@@ -50,7 +50,8 @@
 
 | 阶段 | 使用的 Skill | 具体操作与检查点 |
 | --- | --- | --- |
-| 1. 盘点 | audio-director、visual-editor | 读台本、录音与已有分轨，核对版本、时长、声道及起点；已有母带留作对照。为每一场标出可听见的动作、空间变化和对白线索 |
+| 0. 台本规范化 | audio-script-standardizer | 收到任何来稿先运行 `check_script.py --json` 校验；退出码为 `0` 直接进入下一环节，退出码为 `2` 则按 v1.1 标准方案非破坏性改写为四轨制作台本（保留原稿、映射 `dialogue`/`ambience`/`foley`/`bgm`、量化 `[PAU]` 与四段式 `[SFX]`、明确 Room Tone 与常规/ASMR 混音基线、补齐附录 A/B）并复检至 `0` |
+| 1. 盘点 | audio-director、visual-editor | 读标准制作台本、录音与已有分轨，核对版本、时长、声道及起点；已有母带留作对照。按附录 A/B 核对每场可听动作、空间变化和对白线索 |
 | 2. 粗剪对白 | audio-editor | 将原始录音引用到对白轨，按台词定位候选片段，保留必要的呼吸、反应及房间底声。在上下文中试听每个剪点；若从已混合分轨恢复剪辑，交叉淡化区只使用一次 |
 | 3. 环境与拟音 | sound-search、audio-director | 先从本地库找候选，缺少时检索在线来源。试听后核对时长、音色和许可，再把真实素材 ID 对齐具体动作。连续空间使用跨越对白的环境底声，场景切换处才改变房间声或室外声 |
 | 4. 混音与复核 | audio-editor、visual-editor | 以对白为参照调环境、拟音和音乐。循环监听句尾和下句开头，检查噪声是否突然消失、环境是否在停顿时突起。先调静态增益，再按需要启用降噪、淡化或 BGM 闪避；对照原声判断处理强度 |

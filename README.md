@@ -4,9 +4,9 @@
 
 **把这段话和本机素材路径交给编程 Agent 即可开始：**
 
-> 克隆 https://github.com/windssea/ai-audio-studio ，按 README 和 AGENTS.md 在本机初始化。台本在〈台本路径〉，原录音和可用分轨在〈素材目录〉，交付到〈输出目录〉。先盘点素材、按台本建立对白粗剪，再处理环境、拟音与配乐。保留自然句尾和呼吸，输出可继续编辑的工程、母带和来源清单；把还需要我听审的地方列出时间码。
+> 克隆 https://github.com/windssea/ai-audio-studio ，按 README 和 AGENTS.md 在本机初始化。台本在〈台本路径〉，原录音和可用分轨在〈素材目录〉，交付到〈输出目录〉。收到台本后先用 $audio-script-standardizer 校验是否符合录音剪辑规范，不符合时先非破坏性改写为标准制作台本；再盘点素材、按台本建立对白粗剪，继续处理环境、拟音与配乐。保留自然句尾和呼吸，输出可继续编辑的工程、母带和来源清单；把还需要我听审的地方列出时间码。
 
-仓库提供十二个 Codex 项目级 Skill（在原有十个对白/后期/工作台 Skill 基础上新增 `asmr-audio-optimizer` 与 `asmr-foley-designer`）。克隆后在仓库根目录启动 Codex，即可用 `$whisperx` 对齐对白、`$deepfilternet` 生成降噪分轨，或用 `$asmr-audio-optimizer` / `$asmr-foley-designer` 进行 ASMR 专属优化与拟音编排。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
+仓库提供十三个 Codex 项目级 Skill（完整保留原有十个对白/后期/工作台 Skill 与两个 ASMR 专属 Skill，并新增台本规范化入口 `audio-script-standardizer`）。克隆后在仓库根目录启动 Codex，即可先用 `$audio-script-standardizer` 校验并标准化台本，再用 `$whisperx` 对齐对白、`$deepfilternet` 生成降噪分轨，或用 `$asmr-audio-optimizer` / `$asmr-foley-designer` 进行 ASMR 专属优化与拟音编排。台本、录音和节目文件由制作机提供。[Agent 操作约定](AGENTS.md) · [技术方案与选型](docs/TECHNICAL_PLAN.md)
 
 ## 专业剪辑首选方案
 
@@ -21,14 +21,15 @@
 | 音频降噪 | **DeepFilterNet** | 用随仓 Skill 调用 DeepFilterNet3 生成等长对白分轨。保留原声，复听句尾后可单独替换选中片段的音源。工作台已有的频谱降噪开关使用 FFmpeg。[项目入口](.agents/skills/deepfilternet/SKILL.md) |
 | 混音 | **FFmpeg + Pedalboard** | 当前工作台已使用两者处理音频；用工程混音试听对白、环境、拟音和配乐的层次，再以同一工程版本导出。 |
 
-五个制作工具的调用入口随仓库交付。FFmpeg 剪辑和后期使用本机 Python、FFmpeg 与 ffprobe；`free-audio` 使用 Node.js 访问在线素材源。WhisperX 的独立环境和模型、DeepFilterNet 的 CPU 引擎在首次使用时获取并缓存。Sonniss 声库由制作方提供。[随仓版本与出处](docs/LICENSES.md#随仓分发的-agent-skill)
+五个制作工具及台本规范化校验工具的调用入口随仓库交付。FFmpeg 剪辑和后期使用本机 Python、FFmpeg 与 ffprobe；`free-audio` 使用 Node.js 访问在线素材源；`audio-script-standardizer` 仅依赖 Python 标准库。WhisperX 的独立环境和模型、DeepFilterNet 的 CPU 引擎在首次使用时获取并缓存。Sonniss 声库由制作方提供。[随仓版本与出处](docs/LICENSES.md#随仓分发的-agent-skill)
 
 **直接在 Codex 中下达任务：**
 
-> 用 $ffmpeg-skill 检查原录音；用 $audio-production-skill 给片尾做 150 毫秒淡出并另存；用 $free-audio 找一条 CC0 隔窗雨声。把采用的文件连同署名导入工作台，返回可继续编辑的工程链接。
+> 先用 $audio-script-standardizer 检查台本并在不合规时非破坏性改写为制作台本；用 $ffmpeg-skill 检查原录音；用 $audio-production-skill 给片尾做 150 毫秒淡出并另存；用 $free-audio 找一条 CC0 隔窗雨声。把采用的文件连同署名导入工作台，返回可继续编辑的工程链接。
 
 | Skill | 仓库内的入口 | 从哪里开始 |
 | --- | --- | --- |
+| [audio-script-standardizer](.agents/skills/audio-script-standardizer/SKILL.md) | `.agents/skills/audio-script-standardizer/scripts/check_script.py` | `py -3.12 .agents/skills/audio-script-standardizer/scripts/check_script.py "台本.md" --json`；退出码 `0` 直接进入制作，`2` 按 v1.1 规范非破坏性改写为 `<原名>_制作台本.md` 后复检。 |
 | [ffmpeg-skill](.agents/skills/ffmpeg-skill/SKILL.md) | `.agents/skills/ffmpeg-skill/scripts/` | `py -3.12 .agents/skills/ffmpeg-skill/scripts/probe.py "录音.wav" --json`；精确裁切用同目录 `cut.py`。 |
 | [audio-production-skill](.agents/skills/audio-production-skill/SKILL.md) | `.agents/skills/audio-production-skill/run.py` | `py -3.12 .agents/skills/audio-production-skill/run.py doctor --json` 检查相邻的 FFmpeg Skill；按说明的增益、淡出示例执行后期请求。 |
 | [free-audio](.agents/skills/free-audio/SKILL.md) | `.agents/skills/free-audio/scripts/audio.mjs` | `node .agents/skills/free-audio/scripts/audio.mjs search "rain on window" --sfx --cc0 --limit 6`；试听选中结果后下载。 |
@@ -82,6 +83,20 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:duration=3:s
 
 ## 3. Agent 如何完成正式剪辑
 
+### 先用 audio-script-standardizer 校验并标准化台本
+
+拿到任何文学台本、广播剧剧本或 ASMR 脚本时，先让 Agent 调用 `$audio-script-standardizer` 校验规范。脚本自动检查 `## 0. 制作总览`（含 Room Tone 与四轨基线）、`## [SC-01]` 分场信息块、方括号/圆括号混用与纯视觉无声词、四段式 `[SFX]`、`[PAU]` 量化停顿、`AMB`/`BGM` 进出闭合，以及文末「附录 A（分场总控表）」与「附录 B（SFX Cue Sheet）」：
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$script = 'D:\AudioJobs\第一场\原始台本.md'  # 换为实际台本路径
+& $python .agents/skills/audio-script-standardizer/scripts/check_script.py $script --json
+# 退出码 0：符合规范，直接进入录音、选材或工作台多轨剪辑
+# 退出码 2：列出具体缺口，保留原稿不覆盖，按 v1.1 六步法改写为 <原名>_制作台本.md 并复检至退出码 0
+```
+
+改写后的制作台本四轨标记直接映射到 AI Audio Studio 轨道（`01 VO -> dialogue`、`02 AMB -> ambience`、`03 SFX -> foley/sfx`、`04 BGM -> bgm`），并区分常规剧情音声（`-18 ~ -20 LUFS-I` / `-1.5 dBTP`）与 ASMR 双耳模式（联动 `$asmr-audio-optimizer` 的 `-23 LUFS` / `-3 dBTP` 与三大保护开关）。细则与空白模板见 [台本规范化 Skill](.agents/skills/audio-script-standardizer/SKILL.md) 与 [标准方案 v1.1](.agents/skills/audio-script-standardizer/references/standard-spec.md)。
+
 ### 用 WhisperX 对台词，用 DeepFilterNet 处理对白
 
 可以直接对 Codex 说：“用 `$whisperx` 识别这条中文录音并给出词级时码；用 `$deepfilternet` 降噪另存，保留自然尾音和原录音。把识别结果对应到指定片段，再让我对听两版。” 两个工具都在制作机运行。WhisperX 的自动初始化使用 `uv` 和 Python 3.12；首次下载包含 PyTorch、ASR 及语言对齐模型，请预留数 GB 空间。DeepFilterNet 使用约 27 MB 的 Windows x64 CPU 引擎。两者均支持普通 CPU。
@@ -122,6 +137,7 @@ if ($LASTEXITCODE -ne 0) { throw '核对素材时长和当前工程版本后再�
 
 | 阶段 | Agent 的动作 | 完成依据 |
 | --- | --- | --- |
+| 台本规范化 | 运行 `$audio-script-standardizer` 的 `check_script.py --json` 检查来稿；若退出码为 `2`，按六步法非破坏性改写为 `<原名>_制作台本.md`（不覆盖原稿、不改原剧情）并复检至 `0`。 | 具备制作总览与 Room Tone 纪律、完整分场、四段式 `[SFX]`、量化 `[PAU]`、闭合 `AMB/BGM` 以及附录 A/B。 |
 | 盘点和建项 | 核对台本版本、原录音、分轨和参考母带。用 ffprobe 检查时长、声道和采样率。已有工作台工程先 `projects`、`read` 或 `open`；新节目另建工程。 | 记录素材路径、用途、轨道与成片起点。参考母带留作 A/B，避免与等长分轨同时叠放。 |
 | 对白粗剪 | 结合台本、波形和听感定位实际源入点及出点；可选用 audio-editor 转写片段辅助定位。先处理误读、重复与明显无效的停顿，再复听剪点两侧。 | 每句接得上前后语气，呼吸和尾音完整。转写存疑、台本缺句或疑似错读都附源时间码。 |
 | 环境、拟音和配乐 | 按场景铺设连续的房间底声，切换场景时处理衔接。拟音对准可听见的动作，记录来源与许可。音乐先调静态增益，再按需要使用对白闪避。 | 循环试听「对白—句尾—环境—下句」；检查底声是否突然消失或抬高、拟音是否盖字。对白、音乐和环境分别独奏，再听合成。 |
@@ -133,7 +149,7 @@ if ($LASTEXITCODE -ne 0) { throw '核对素材时长和当前工程版本后再�
 ffmpeg -hide_banner -nostats -i (Join-Path $delivery 'mix.wav') -af 'ebur128=peak=true:framelog=verbose' -f null -
 ```
 
-所有时间轴字段以 **48,000 采样/秒** 表示。`start` 是成片位置；`sourceIn`、`sourceOut` 是源素材区间，右端点不包含在内。不要把 44.1 kHz 文件的原始帧数直接填进 48 kHz 工程。已混在一起的同步声音只能作为现有分轨整体编辑，若要独立调节重叠声源，需要对应原件。工具如果只做了数值检测，交付记录中应注明尚待试听的位置。[十个 Skill 的分工和请求示例](AGENTS.md)
+所有时间轴字段以 **48,000 采样/秒** 表示。`start` 是成片位置；`sourceIn`、`sourceOut` 是源素材区间，右端点不包含在内。不要把 44.1 kHz 文件的原始帧数直接填进 48 kHz 工程。已混在一起的同步声音只能作为现有分轨整体编辑，若要独立调节重叠声源，需要对应原件。工具如果只做了数值检测，交付记录中应注明尚待试听的位置。[十三个 Skill 的分工和请求示例](AGENTS.md)
 
 ## 如何查找素材和调用 Skill
 
@@ -317,7 +333,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |
 | 历史与输出 | `undo/redo 工程ID --revision 版本`；`render 工程ID 格式 --revision 版本 --wait`；`job 任务ID` |
 
-本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行工作台动作，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。[十个项目级 Skill 的操作入口](AGENTS.md)
+本机服务提供 [OpenAPI 文档](http://127.0.0.1:17861/docs)。`GET /api/projects/{id}` 读取，`POST /api/projects/{id}/skills/{skill}` 执行工作台动作，`/ws/{id}` 推送已提交的快照。HTTP 409 在 `X-Studio-Revision` 返回当前版本，CLI 对应输出 `currentRevision`。剪辑命令以采样为时间单位，移动与分割便捷命令 --at 使用秒。[十三个项目级 Skill 的操作入口](AGENTS.md)
 
 ## 存储与导出
 
@@ -335,6 +351,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 
 | 要验证的功能 | 从已初始化的仓库根目录运行 |
 | --- | --- |
+| 台本规范体检、标准模板与 13 个 Skill 链接验收 | `.\.venv\Scripts\python.exe -B tests/verify_script_standardizer.py`，纯 Python 标准库离线验证不合规拦截、标准台本通过与文档链接。 |
 | 裁切、后期增益和素材署名 | `.\.venv\Scripts\python.exe -B tests/verify_external_skills.py`，需 Node.js、FFmpeg、ffprobe。 |
 | WhisperX 时码映射、衍生素材换源与撤销 | `.\.venv\Scripts\python.exe -B tests/verify_speech_bridge.py`，自动启动和关闭临时服务，以带已知时码的测试 JSON 核对时间轴。 |
 | DeepFilterNet3 离线推理、静音和片尾 | 先用其入口执行 `setup`，再运行 `.\.venv\Scripts\python.exe -B tests/verify_deepfilternet.py`。自定义缓存可传 `--cache-dir <目录>`。 |

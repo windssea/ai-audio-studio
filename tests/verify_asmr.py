@@ -188,11 +188,12 @@ def verify_skills_and_links() -> dict:
             f"Skill name {fm['name']} != folder {sf.parent.name}"
         )
         names.append(fm["name"])
-    expected_12 = {
+    expected_13 = {
         "audio-director",
         "audio-editor",
         "audio-production-skill",
         "audio-render",
+        "audio-script-standardizer",
         "deepfilternet",
         "ffmpeg-skill",
         "free-audio",
@@ -202,15 +203,17 @@ def verify_skills_and_links() -> dict:
         "asmr-audio-optimizer",
         "asmr-foley-designer",
     }
-    assert set(names) == expected_12, f"Expected 12 skills {expected_12}, found {set(names)}"
+    assert set(names) == expected_13, f"Expected 13 skills {expected_13}, found {set(names)}"
 
-    # Check relative file links in README, AGENTS, TECHNICAL_PLAN, and new ASMR skills
+    # Check relative file links in README, AGENTS, TECHNICAL_PLAN, and bundled studio skills
     docs_to_check = [
         ROOT / "README.md",
         ROOT / "AGENTS.md",
         ROOT / "docs" / "TECHNICAL_PLAN.md",
         skills_dir / "asmr-audio-optimizer" / "SKILL.md",
         skills_dir / "asmr-foley-designer" / "SKILL.md",
+        skills_dir / "audio-script-standardizer" / "SKILL.md",
+        skills_dir / "audio-script-standardizer" / "references" / "standard-spec.md",
     ]
     checked_links = 0
     for doc_file in docs_to_check:
@@ -265,6 +268,7 @@ def run_verification(port: int, output_dir: Path) -> dict:
             }
             assert "asmr-audio-optimizer" in skills_info["localSkills"]
             assert "asmr-foley-designer" in skills_info["localSkills"]
+            assert "audio-script-standardizer" in skills_info["localSkills"]
             presets_res = cli("asmr-presets")
             assert len(presets_res["presets"]) == 6
 
