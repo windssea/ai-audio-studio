@@ -624,13 +624,49 @@ try {
     const posAfterJ = Number(await page.locator("main.studio").getAttribute("data-pos"));
     assert.equal(posAfterJ, 1 * RATE);
 
-    // Test zoom slider + adaptive arrow step
-    const zoomSlider = page.locator(".zoom-slider");
+    // Test continuous logarithmic zoom slider (between 缩小 and 放大) + bi-directional sync + double-click reset
+    const zoomSlider = page.getByLabel("时间轴缩放");
     await expect(zoomSlider).toBeVisible();
-    // Zoom all the way in (scale=256 => adaptive step = 0.05s = 2400 samples)
+    const zOutBox = await btn("缩小").boundingBox();
+    const zSliderBox = await zoomSlider.boundingBox();
+    const zInBox = await btn("放大").boundingBox();
+    assert.ok(
+      zOutBox.x < zSliderBox.x && zSliderBox.x < zInBox.x,
+      `Zoom slider must sit between 缩小 and 放大: out=${zOutBox.x}, slider=${zSliderBox.x}, in=${zInBox.x}`,
+    );
+
+    // Continuous intermediate value (875/1000 => ~609 samples/px, smooth non-discrete!)
     await zoomSlider.evaluate((el) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(el, el.max);
+      setter.call(el, "875");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const continuousScale = Number(await zoomSlider.getAttribute("data-scale"));
+    assert.ok(
+      continuousScale > 550 && continuousScale < 700,
+      `Expected continuous log scale ~609 at 875, got ${continuousScale}`,
+    );
+    const continuousLabel = await page.locator(".scale-tag").innerText();
+
+    // Sync with Ctrl+Wheel
+    const lanesBox = await page.locator(".lanes").boundingBox();
+    await page.mouse.move(lanesBox.x + 200, lanesBox.y + 80);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -120);
+    await page.keyboard.up("Control");
+    const scaleAfterWheel = Number(await zoomSlider.getAttribute("data-scale"));
+    assert.ok(scaleAfterWheel < continuousScale, `Ctrl+Wheel zoom-in did not sync slider: ${scaleAfterWheel} vs ${continuousScale}`);
+
+    // Double-click zoom slider resets to default 768 (63 px/s)
+    await page.mouse.dblclick(zSliderBox.x + zSliderBox.width * 0.25, zSliderBox.y + zSliderBox.height / 2);
+    await expect(page.locator(".scale-tag")).toHaveText("63 px/s");
+    assert.equal(Number(await zoomSlider.getAttribute("data-scale")), 768);
+
+    // Zoom all the way in (slider=1000 => scale=256 => adaptive step = 0.05s = 2400 samples)
+    await zoomSlider.evaluate((el) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(el, "1000");
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
     });
@@ -652,21 +688,20 @@ try {
     doc = await readDoc();
     assert.equal(doc.clips.find((c) => c.id === sfx1.id).start, sfx1StartBefore);
 
-    // Restore zoom slider to 63 px/s (index 3 => value max-3)
-    await zoomSlider.evaluate((el) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(el, String(Number(el.max) - 3));
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    // Restore default 63 px/s via double-click on zoom slider
+    await page.mouse.dblclick(zSliderBox.x + zSliderBox.width / 2, zSliderBox.y + zSliderBox.height / 2);
     await expect(page.locator(".scale-tag")).toHaveText("63 px/s");
 
-    record("B7+F4", "可控播放跟随、播放中手动滚屏不弹回、倍速/JKL、自适应微调与缩放滑轨", {
+    record("B7+F4", "可控播放跟随、播放中手动滚屏不弹回、倍速/JKL、自适应微调与连续对数缩放滑轨", {
       panTextAfterPlay,
       speedCycleTested: "1x->1.5x->2x->1x",
       jRewindDelta: posAfterJ - posAt3s,
       fineArrowStep: posAfterFine - posAfterJ,
       altArrowNudgeDelta: 2400,
+      continuousLogScaleAt875: continuousScale,
+      continuousLabel,
+      scaleAfterCtrlWheel: scaleAfterWheel,
+      dblClickResetScale: 768,
     });
   }
 
@@ -831,13 +866,9 @@ try {
     await page.waitForTimeout(60);
     await expect(page.locator(".panstrip input[type='range']")).toBeDisabled();
 
-    // Restore 63 px/s
-    await page.locator(".zoom-slider").evaluate((el) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(el, String(Number(el.max) - 3));
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    // Restore 63 px/s via double-click reset on zoom slider
+    const zsBox12 = await page.getByLabel("时间轴缩放").boundingBox();
+    await page.mouse.dblclick(zsBox12.x + zsBox12.width / 2, zsBox12.y + zsBox12.height / 2);
     await expect(page.locator(".panstrip input[type='range']")).toBeEnabled();
     record("B12", "短于 10s 素材显示 1 位小数且适配全片时导航滑杆禁用", {
       shortAssetDisplay: "0.8s",
@@ -874,14 +905,10 @@ try {
     assert.ok(!gapText.includes("00:44.000"), `Insert-gap position was clamped to end! text=${gapText}`);
     await page.keyboard.press("Escape");
 
-    // Return playhead to 00:00 and restore 63 px/s
+    // Return playhead to 00:00 and restore 63 px/s via double-click reset on zoom slider
     await btn("回到开始").click();
-    await page.locator(".zoom-slider").evaluate((el) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(el, String(Number(el.max) - 3));
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const zsBox13 = await page.getByLabel("时间轴缩放").boundingBox();
+    await page.mouse.dblclick(zsBox13.x + zsBox13.width / 2, zsBox13.y + zsBox13.height / 2);
     await page.waitForTimeout(60);
 
     // 3. Multi-select clip context menu enables "移动到音轨" (batch atomic)

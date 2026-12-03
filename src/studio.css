@@ -817,7 +817,7 @@ input[type="range"] {
 .zoom-slider {
   -webkit-appearance: none;
   appearance: none;
-  width: 64px;
+  width: 72px;
   height: 18px;
   background: transparent;
   border: 0;
@@ -2756,7 +2756,6 @@ input[type="range"] {
     gap: 2px;
   }
   .timeline-tools > i,
-  .zoom-slider,
   .marquee-tool span,
   .gap-tool .gap-tool-text,
   .asmr-tool-full {
@@ -2765,34 +2764,40 @@ input[type="range"] {
   .asmr-tool-short {
     display: inline;
   }
+  .zoom-slider {
+    width: 46px;
+  }
   .marquee-tool,
   .gap-tool,
   .asmr-tool {
-    padding: 2px 6px;
-    height: 26px;
-    font-size: 11px;
+    padding: 2px 5px;
+    height: 25px;
+    font-size: 10px;
     gap: 3px;
   }
   .section-title {
-    gap: 5px;
-    margin-right: 2px;
+    gap: 4px;
+    margin-right: 0;
+  }
+  .section-title .status-dot {
+    display: none;
   }
   .section-title h2 {
     font-size: 12px;
   }
   .timeline-tools .add-track {
     font-size: 11px;
-    padding: 2px 6px;
-    gap: 3px;
+    padding: 2px 5px;
+    gap: 2px;
   }
   .icon {
-    width: 25px;
-    height: 26px;
+    width: 24px;
+    height: 25px;
     padding: 3px;
   }
   .scale-tag {
-    min-width: 38px;
-    font-size: 10px;
+    min-width: 34px;
+    font-size: 9px;
   }
   .statusbar .shortcut-bar {
     display: none;
@@ -2873,17 +2878,17 @@ input[type="range"] {
     gap: 3px;
   }
   .icon {
-    width: 24px;
+    width: 23px;
     height: 25px;
-    padding: 3px;
+    padding: 2px;
   }
   .section-title {
-    gap: 4px;
+    gap: 3px;
     margin: 0;
   }
   .marquee-tool,
   .gap-tool {
-    padding: 2px 5px;
+    padding: 2px 4px;
     height: 25px;
   }
   .marquee-tool span,
@@ -2891,10 +2896,10 @@ input[type="range"] {
     display: none;
   }
   .asmr-tool {
-    padding: 2px 5px;
+    padding: 2px 4px;
     height: 25px;
     font-size: 10px;
-    gap: 3px;
+    gap: 2px;
   }
   .asmr-tool-full {
     display: none;
@@ -2902,8 +2907,11 @@ input[type="range"] {
   .asmr-tool-short {
     display: inline;
   }
+  .zoom-slider {
+    width: 40px;
+  }
   .scale-tag {
-    min-width: 36px;
+    min-width: 32px;
     font-size: 9px;
   }
   .asmr-presets,

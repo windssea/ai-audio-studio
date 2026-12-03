@@ -58,6 +58,25 @@ const scales = [
   256, 384, 512, 768, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072,
   262144,
 ];
+const MIN_SCALE = scales[0];
+const MAX_SCALE = scales[scales.length - 1];
+const DEFAULT_SCALE = 768;
+const LOG_MIN_SCALE = Math.log(MIN_SCALE);
+const LOG_MAX_SCALE = Math.log(MAX_SCALE);
+
+function scaleToZoomSlider(scale: number): number {
+  const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+  const ratio = (LOG_MAX_SCALE - Math.log(clamped)) / (LOG_MAX_SCALE - LOG_MIN_SCALE);
+  return Math.round(ratio * 1000);
+}
+
+function zoomSliderToScale(value: number): number {
+  const t = Math.max(0, Math.min(1, value / 1000));
+  return Math.max(
+    MIN_SCALE,
+    Math.min(MAX_SCALE, Math.round(Math.exp(LOG_MAX_SCALE - t * (LOG_MAX_SCALE - LOG_MIN_SCALE)))),
+  );
+}
 
 type Props = {
   setRegion: (a: number, b: number) => void;
@@ -509,13 +528,12 @@ export default function Timeline({
     }
   }, [pos, playing, seekNonce, followPlayhead]);
 
-  function zoomToIndex(
-    nextIdx: number,
+  function applyScale(
+    nextScale: number,
     anchorSample?: number,
     anchorRatio?: number,
   ) {
-    const clampedIdx = Math.max(0, Math.min(scales.length - 1, nextIdx));
-    const next = scales[clampedIdx];
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.round(nextScale)));
     if (next === scale) return;
     const nextSpan = width * next;
     const nextMaxOff = Math.max(0, len + RATE - nextSpan);
@@ -539,12 +557,19 @@ export default function Timeline({
     anchorSample?: number,
     anchorRatio?: number,
   ) {
-    const idx = scales.indexOf(scale);
-    zoomToIndex(idx + direction, anchorSample, anchorRatio);
+    let next: number;
+    if (direction < 0) {
+      next =
+        [...scales].reverse().find((v) => v < scale) ?? MIN_SCALE;
+    } else {
+      next = scales.find((v) => v > scale) ?? MAX_SCALE;
+    }
+    applyScale(next, anchorSample, anchorRatio);
   }
 
   const fitAll = () => {
-    S(scales.find((v) => v * width >= len) ?? scales.at(-1)!);
+    const target = scales.find((v) => v * width >= len) ?? MAX_SCALE;
+    S(target);
     O(0);
   };
 
@@ -987,16 +1012,29 @@ export default function Timeline({
           type="range"
           className="zoom-slider"
           aria-label="时间轴缩放"
-          title={`时间轴缩放（${scaleLabel}）`}
+          aria-valuetext={scaleLabel}
+          data-scale={scale}
+          title={`时间轴缩放（${scaleLabel} · 左缩右放，双击恢复默认缩放）`}
           min={0}
-          max={scales.length - 1}
+          max={1000}
           step={1}
-          value={Math.max(0, scales.length - 1 - scales.indexOf(scale))}
-          onChange={(e) => zoomToIndex(scales.length - 1 - +e.target.value)}
+          value={scaleToZoomSlider(scale)}
+          onPointerDown={(e) => {
+            if (e.detail >= 2) {
+              e.preventDefault();
+              applyScale(DEFAULT_SCALE);
+              e.currentTarget.blur();
+            }
+          }}
+          onChange={(e) => applyScale(zoomSliderToScale(+e.target.value))}
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            applyScale(DEFAULT_SCALE);
+          }}
           onPointerUp={(e) => e.currentTarget.blur()}
         />
-        <span className="scale-tag">{scaleLabel}</span>
         {tool("放大", ZoomIn, () => zoom(-1))}
+        <span className="scale-tag">{scaleLabel}</span>
         {tool("适配全片", Maximize2, fitAll)}
       </div>
 
