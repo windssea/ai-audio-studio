@@ -106,6 +106,7 @@ def new(name):
         id=uid(),
         name=name,
         sampleRate=RATE,
+        minimumDuration=0,
         revision=0,
         tracks=[
             dict(id=k, role=k, name=n, color=c, muted=False, solo=False, gain=0, pan=0)
@@ -157,7 +158,10 @@ def public(doc):
 
 
 def snap(doc):
-    return {k: doc[k] for k in ("name", "tracks", "clips", "assets")}
+    return {
+        **{k: doc[k] for k in ("name", "tracks", "clips", "assets")},
+        "minimumDuration": doc.get("minimumDuration", 0),
+    }
 
 
 def bounded(value, lo, hi):
@@ -193,10 +197,47 @@ def project_asset(doc, asset_id):
     return a
 
 
+def split_clip(c, at):
+    if not c["start"] < at < end(c):
+        raise ValueError("请将播放头置于片段内部")
+    cut = c["sourceIn"] + at - c["start"]
+    # Fades and normalization keep their original source reference on both sides.
+    env = c.get("envelope") or [c["sourceIn"], c["sourceOut"], c["fadeIn"], c["fadeOut"]]
+    right = {**c, "id": uid(), "start": at, "sourceIn": cut, "envelope": list(env)}
+    c.update(sourceOut=cut, envelope=list(env))
+    return right
+
+
+def insert_gap(doc, at, length):
+    if length == 0:
+        raise ValueError("空白时长须至少为一个采样")
+    resume = sample(at + length)
+    # Only a deliberately extended ending needs storage. Other ends follow clips.
+    floor = doc.get("minimumDuration", 0)
+    if at >= duration(doc):
+        doc["minimumDuration"] = resume
+    elif floor and at <= floor:
+        doc["minimumDuration"] = sample(floor + length)
+
+    clips = []
+    for c in doc["clips"]:
+        clips.append(c)
+        if c["start"] >= at:
+            c["start"] = sample(c["start"] + length)
+        elif end(c) > at:
+            right = split_clip(c, at)
+            right["start"] = resume
+            clips.append(right)
+    doc["clips"] = clips
+
+
 def modify(doc, op):
     if not isinstance(op, dict):
         raise ValueError("操作必须是 JSON 对象")
     kind = op.get("type")
+    if kind == "insert-gap":
+        insert_gap(doc, sample(op["at"]), sample(op["duration"]))
+        return
     if kind == "clips.move":
         ids = op.get("ids")
         delta = op.get("delta")
@@ -324,27 +365,7 @@ def modify(doc, op):
             doc["clips"].remove(c)
             return
         if kind == "split":
-            cut = sample(op["at"]) - c["start"]
-            length = c["sourceOut"] - c["sourceIn"]
-            if not 0 < cut < length:
-                raise ValueError("请将播放头置于片段内部")
-            # Preserve original envelope across a split, including cuts inside fades.
-            right = {
-                **c,
-                "id": uid(),
-                "start": op["at"],
-                "sourceIn": c["sourceIn"] + cut,
-            }
-            env = c.get("envelope") or [
-                c["sourceIn"],
-                c["sourceOut"],
-                c["fadeIn"],
-                c["fadeOut"],
-            ]
-            right["envelope"] = list(env)
-            c["envelope"] = list(env)
-            c["sourceOut"] = right["sourceIn"]
-            doc["clips"].append(right)
+            doc["clips"].append(split_clip(c, sample(op["at"])))
             return
         keys = {
             "gain",
@@ -413,7 +434,7 @@ def end(c):
 
 
 def duration(doc):
-    return max((end(c) for c in doc["clips"]), default=0)
+    return max(doc.get("minimumDuration", 0), max((end(c) for c in doc["clips"]), default=0))
 
 
 def check(doc, revision):
@@ -438,7 +459,8 @@ def commit(pid, revision, ops, actor):
             if not doc[source]:
                 raise ValueError("没有可恢复的编辑")
             doc[dest].append(before)
-            doc.update(doc[source].pop())
+            restored = doc[source].pop()
+            doc.update(snap(restored))
         else:
             for op in ops:
                 modify(doc, op)

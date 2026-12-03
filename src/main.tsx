@@ -474,6 +474,11 @@ function App() {
             seek={seek}
             edit={edit}
             inspect={() => Modal("inspect")}
+            insertGap={() => {
+              transport.stop();
+              seek(pos);
+              Modal("gap");
+            }}
             loop={bounds}
             add={(asset, track, start) =>
               void edit([{ type: "add", asset, track, start }])

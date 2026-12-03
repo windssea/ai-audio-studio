@@ -188,6 +188,7 @@ def arguments():
         "move",
         "split",
         "replace-source",
+        "insert-gap",
         "gain",
         "track-add",
         "track-rename",
@@ -209,6 +210,7 @@ def arguments():
             )
         if name in ("move", "split"):
             action.add_argument("clip")
+        if name in ("move", "split", "insert-gap"):
             action.add_argument(
                 "--at",
                 required=True,
@@ -218,6 +220,8 @@ def arguments():
         if name == "replace-source":
             action.add_argument("clip", help="Clip ID to keep")
             action.add_argument("asset", help="Registered, equal-length replacement asset ID")
+        if name == "insert-gap":
+            action.add_argument("--seconds", type=float, required=True, help="gap length in seconds on all tracks")
         if name == "gain":
             action.add_argument("track")
             change = action.add_mutually_exclusive_group(required=True)
@@ -356,6 +360,16 @@ def execute(args):
         ops = input_json(args.input)
     elif cmd == "replace-source":
         ops = [{"type": "clip.replace-source", "id": args.clip, "asset": args.asset}]
+    elif cmd == "insert-gap":
+        if not math.isfinite(args.at * RATE) or args.at < 0:
+            raise ValueError("Position must be finite and non-negative")
+        if not math.isfinite(args.seconds * RATE) or args.seconds <= 0:
+            raise ValueError("Gap duration must be finite and positive")
+        ops = [{
+            "type": "insert-gap",
+            "at": math.floor(args.at * RATE + 0.5),
+            "duration": math.floor(args.seconds * RATE + 0.5),
+        }]
     elif cmd == "track-add":
         ops = [
             {"type": "track.add", "name": args.name, "role": args.role, "id": args.id}

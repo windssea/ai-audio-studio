@@ -215,6 +215,9 @@ def otio_file(doc, out):
     tr = lambda start, count: otio.opentime.TimeRange(rt(start), rt(count))
     timeline = otio.schema.Timeline(name=doc["name"])
     timeline.metadata["studioRevision"] = doc["revision"]
+    floor = doc.get("minimumDuration", 0)
+    if floor and not doc["tracks"]:
+        timeline.tracks.source_range = tr(0, floor)
     for t in doc["tracks"]:
 
         def lane(n):
@@ -254,6 +257,9 @@ def otio_file(doc, out):
             clip.metadata["aiAudioStudio"] = dict(c)
             track.append(clip)
             lanes[i] = (track, end(c))
+        for track, last in lanes:
+            if last < floor:
+                track.append(otio.schema.Gap(source_range=tr(0, floor - last)))
     otio.adapters.write_to_file(timeline, str(out))
 
 

@@ -20,6 +20,7 @@ import {
   ZoomIn,
   ZoomOut,
   Scissors,
+  BetweenHorizontalStart,
   Undo2,
   Redo2,
   SlidersHorizontal,
@@ -50,6 +51,7 @@ type Props = {
   seek: (s: number) => void;
   edit: (ops: Op[], rev?: number) => Promise<void>;
   inspect: () => void;
+  insertGap: () => void;
   add: (asset: string, track: string, start: number) => void;
   loop: [number, number] | null;
 };
@@ -111,6 +113,7 @@ export default function Timeline({
   seek,
   edit,
   inspect,
+  insertGap,
   add,
   loop,
 }: Props) {
@@ -408,6 +411,14 @@ export default function Timeline({
           false,
           !selected,
         )}
+        <button
+          className="gap-tool"
+          title="在播放头插入空白，所有音轨同步后移"
+          onClick={insertGap}
+        >
+          <BetweenHorizontalStart size={15} />
+          插入空白…
+        </button>
         {tool("片段属性", SlidersHorizontal, inspect, false, !selected)}
         {tool("吸附", Magnet, () => G(!snap), snap)}
         <i />

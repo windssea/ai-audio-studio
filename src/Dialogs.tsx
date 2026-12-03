@@ -9,7 +9,7 @@ import {
   ExternalLink,
   Check,
 } from "lucide-react";
-import { api, Asset, Clip, Doc, Op, RATE, Settings, sec } from "./types";
+import { api, Asset, Clip, Doc, Op, RATE, Settings, clock, sec } from "./types";
 type Props = {
   position: number;
   type: string;
@@ -99,6 +99,7 @@ export function Dialogs(p: Props) {
     search: "搜索与匹配音效",
     export: "渲染与导出",
     loop: "循环选区",
+    gap: "插入空白",
     asset: "素材信息",
     add: "放入时间轴",
   };
@@ -151,7 +152,7 @@ export function Dialogs(p: Props) {
         role="dialog"
         aria-modal="true"
         aria-label={titles[p.type]}
-        className="dialog"
+        className={p.type === "gap" ? "dialog short" : "dialog"}
       >
         <header>
           <h2>{titles[p.type]}</h2>
@@ -160,6 +161,28 @@ export function Dialogs(p: Props) {
           </button>
         </header>
         <div className="dialog-body">
+          {p.type === "gap" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const duration = Math.round(Number(form(e).seconds) * RATE);
+                void wrap(async () => {
+                  if (!Number.isSafeInteger(duration) || duration < 1)
+                    throw Error("请输入正秒数，取整后须至少为一个采样");
+                  await p.edit([{ type: "insert-gap", at: p.position, duration }], rev);
+                  p.close();
+                });
+              }}
+            >
+              <p>从播放头 <strong>{clock(p.position)}</strong> 起，所有音轨同步后移，包括静音和独奏轨。跨过播放头的片段将在此处分割。</p>
+              <label>
+                空白时长（秒）
+                <input name="seconds" type="number" min="0" step="any" defaultValue="2"
+                  required autoFocus onFocus={(e) => e.target.select()} />
+              </label>
+              <button className="primary" disabled={busy}>插入空白</button>
+            </form>
+          )}
           {p.type === "import" && (
             <>
               <details>

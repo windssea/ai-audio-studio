@@ -46,6 +46,7 @@ export interface Clip {
 }
 export interface Doc {
   id: string;
+  minimumDuration?: number;
   name: string;
   revision: number;
   tracks: Track[];
@@ -64,7 +65,8 @@ export interface Settings {
 }
 export type Op = Record<string, unknown>;
 export const end = (c: Clip) => c.start + c.sourceOut - c.sourceIn;
-export const duration = (d: Doc) => Math.max(0, ...d.clips.map(end));
+export const duration = (d: Doc) =>
+  d.clips.reduce((length, clip) => Math.max(length, end(clip)), d.minimumDuration ?? 0);
 export function clock(s: number, ms = true) {
   const t = Math.floor((Math.max(0, s) * 1000) / RATE);
   return (

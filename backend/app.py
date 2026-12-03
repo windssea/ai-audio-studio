@@ -90,6 +90,7 @@ def capabilities():
             "audio-render": ["export"],
         },
         "editTypes": [
+            "insert-gap",
             "clips.move",
             "clip.replace-source",
             "track.add",
@@ -151,10 +152,11 @@ def reopen(body: dict):
         return public(read(incoming["id"]))
     # Validate and re-register source references relative to the supplied file. Saved copies
     # can also resolve references using the original project folder on the same machine.
-    from .store import modify, relative, validate_clip, write
+    from .store import modify, relative, sample, validate_clip, write
     from copy import deepcopy
 
     d = deepcopy(incoming)
+    d["minimumDuration"] = sample(d.get("minimumDuration", 0))
     d["id"] = uid()
     d["name"] = str(incoming["name"])[:90] + "（恢复副本）"
     d["revision"] = 0
