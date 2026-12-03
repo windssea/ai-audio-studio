@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import socket
@@ -12,6 +13,8 @@ import tempfile
 import time
 from urllib.request import urlopen
 import wave
+
+import uvicorn
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -120,21 +123,25 @@ def verify(work, url):
     print("Verified source hashes, word clipping, null timing, split envelope, provenance, conflict and atomic undo.")
 
 
+def serve(directory, listener):
+    os.environ["STUDIO_HOME"] = str(directory)
+    server = uvicorn.Server(uvicorn.Config("backend.app:app", log_level="warning"))
+    server.run(sockets=[listener])
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="studio-speech-") as directory:
+    with tempfile.TemporaryDirectory(prefix="studio-speech-") as directory, socket.socket() as listener:
         work = Path(directory)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
         url = f"http://127.0.0.1:{port}"
-        server = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", str(port)],
-            cwd=ROOT, env={**os.environ, "STUDIO_HOME": str(work / "studio"), "PYTHONUTF8": "1"},
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        # Own the server process directly, including in Windows virtual environments.
+        server = multiprocessing.get_context("spawn").Process(target=serve, args=(work / "studio", listener))
+        server.start()
+        listener.close()
         try:
             for _ in range(150):
-                if server.poll() is not None:
+                if not server.is_alive():
                     raise RuntimeError("Private test service exited during startup")
                 try:
                     if call(url + "/api/health")["app"] == "ai-audio-studio":
@@ -147,4 +154,9 @@ if __name__ == "__main__":
             verify(work, url)
         finally:
             server.terminate()
-            server.wait(timeout=10)
+            server.join(timeout=10)
+            if server.is_alive():
+                raise RuntimeError("Private test service did not stop")
+            server.close()
+        with socket.socket() as probe:
+            assert probe.connect_ex(("127.0.0.1", port)) != 0, "Private test port still accepts connections"
