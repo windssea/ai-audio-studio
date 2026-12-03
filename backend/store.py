@@ -210,20 +210,27 @@ def split_clip(c, at):
     return right
 
 
-def insert_gap(doc, at, length):
+def insert_gap(doc, at, length, track=None):
     if length == 0:
         raise ValueError("空白时长须至少为一个采样")
+    target_track = None
+    if track is not None:
+        if not isinstance(track, str) or not track.strip():
+            raise ValueError("音轨 ID 无效")
+        target_track = item(doc["tracks"], track)["id"]
     resume = sample(at + length)
     # Only a deliberately extended ending needs storage. Other ends follow clips.
     floor = doc.get("minimumDuration", 0)
     if at >= duration(doc):
         doc["minimumDuration"] = resume
-    elif floor and at <= floor:
+    elif target_track is None and floor and at <= floor:
         doc["minimumDuration"] = sample(floor + length)
 
     clips = []
     for c in doc["clips"]:
         clips.append(c)
+        if target_track is not None and c["track"] != target_track:
+            continue
         if c["start"] >= at:
             c["start"] = sample(c["start"] + length)
         elif end(c) > at:
@@ -238,7 +245,9 @@ def modify(doc, op):
         raise ValueError("操作必须是 JSON 对象")
     kind = op.get("type")
     if kind == "insert-gap":
-        insert_gap(doc, sample(op["at"]), sample(op["duration"]))
+        if op.keys() - {"type", "at", "duration", "track"}:
+            raise ValueError("插入空白包含未知参数")
+        insert_gap(doc, sample(op["at"]), sample(op["duration"]), op.get("track"))
         return
     if kind == "clips.move":
         ids = op.get("ids")

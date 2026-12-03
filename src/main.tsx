@@ -101,6 +101,7 @@ function App() {
   );
   const [notice, Notice] = useState("");
   const [trackDialog, TrackModal] = useState<string | null>(null);
+  const [gapTrackId, setGapTrackId] = useState<string | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [auditionId, setAuditionId] = useState<string | null>(null);
 
@@ -458,9 +459,10 @@ function App() {
     note(`已在「${track.name}」下方新建音轨「${name}」`);
   }
 
-  function openGapAt(sample: number) {
+  function openGapAt(sample: number, targetTrackId: string | null = null) {
     transport.stop();
     seek(sample);
+    setGapTrackId(targetTrackId);
     Modal("gap");
   }
 
@@ -709,9 +711,9 @@ function App() {
       { type: "separator" },
       {
         id: "lane-insert-gap",
-        label: "从此处插入全轨空白…",
+        label: "从此处插入空白…",
         icon: <BetweenHorizontalStart size={13} />,
-        action: () => openGapAt(clickSample),
+        action: () => openGapAt(clickSample, track.id),
       },
       {
         id: "lane-add-track-below",
@@ -792,7 +794,7 @@ function App() {
         id: "ruler-insert-gap",
         label: "从此处插入全轨空白…",
         icon: <BetweenHorizontalStart size={13} />,
-        action: () => openGapAt(clickSample),
+        action: () => openGapAt(clickSample, null),
       },
       {
         id: "ruler-fit-all",
@@ -1271,7 +1273,7 @@ function App() {
             seek={seek}
             edit={edit}
             inspect={() => Modal("inspect")}
-            insertGap={() => openGapAt(pos)}
+            insertGap={() => openGapAt(pos, null)}
             loop={bounds}
             add={(asset, track, start) =>
               void edit([{ type: "add", asset, track, start }])
@@ -1418,12 +1420,15 @@ function App() {
       {dialog && (
         <Dialogs
           position={pos}
-          key={dialog}
+          key={dialog + ":" + (gapTrackId ?? "all")}
           type={dialog}
           doc={doc}
           clip={clip}
           settings={settings}
-          close={() => Modal("")}
+          close={() => {
+            setGapTrackId(null);
+            Modal("");
+          }}
           edit={commit}
           refresh={refresh}
           open={open}
@@ -1431,6 +1436,7 @@ function App() {
           config={Config}
           asset={chip}
           afterImport={inLibrary}
+          gapTrackId={gapTrackId}
         />
       )}
 

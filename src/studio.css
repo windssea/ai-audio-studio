@@ -1508,6 +1508,43 @@ input[type="range"] {
   margin-top: -4px;
 }
 
+.gap-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gap-scope-label {
+  color: #b5c2c5;
+  font-size: 12px;
+}
+
+.scope-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 6px;
+  background: #181c21;
+  border: 1px solid var(--border);
+}
+
+.scope-switch button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a9b6bc;
+  font-size: 12px;
+}
+
+.scope-switch button.on {
+  background: var(--mint-dim);
+  border-color: #4f7968;
+  color: var(--mint);
+  font-weight: 600;
+}
+
 .dialog .inline,
 .row,
 .checks label {

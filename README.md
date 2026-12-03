@@ -223,15 +223,17 @@ node $tool get 1 --out $media
 
 ### 从播放头插入空白
 
-在时间标尺上点到上一句的句尾，点 **多轨时间轴 → 插入空白…**。确认播放头时码，输入时长（默认 `2` 秒，也可填 `0.25`），再点 **插入空白**。所有音轨一起编辑，包括静音轨、独奏轨和同用途的多条轨。按空格可从插入点试听，点 **撤销** 或按 **Ctrl/Cmd+Z** 一次即可恢复整次编辑；点 **重做** 可重新插入。
+在时间标尺上点到上一句的句尾，点 **多轨时间轴 → 插入空白…**（或在轨道空白区 / 时间标尺右键选择「从此处插入空白…」）。确认播放头时码，选择作用范围（**全部音轨**或**仅指定音轨**；从工具栏或时间标尺右键打开默认「全部音轨」，从某条轨道空白区右键打开默认「仅指定音轨」并预选该轨，可一键切换），输入时长（默认 `2` 秒，也可填 `0.25`），再点 **插入空白**。选择「全部音轨」时所有音轨一起后移，包括静音轨、独奏轨和同用途的多条轨；选择「仅指定音轨」时仅分割并后移该轨片段，其他音轨保持原位。按空格可从插入点试听，点 **撤销** 或按 **Ctrl/Cmd+Z** 一次即可恢复整次编辑；点 **重做** 可重新插入。
 
 例如在 **00:12.500** 留 2 秒，恰好在这里结束的上一句保持原位，原来从 **00:12.500** 开始的下一句移到 **00:14.500**，原来 **00:13.250** 的提示音移到 **00:15.250**。跨过插入点的背景音会分成两段，右段从原来的源采样和淡化位置接续。母带与分轨在这 96,000 帧内都是静音。要保留自然的房间底声，可在空白上另铺一段环境音。片尾也能插入空白，保存、重开和导出都保留这段时长。
 
-Codex 可在仓库根目录执行同一编辑。将 `$projectId` 设为实际工程 ID，`--at` 和 `--seconds` 的单位都是秒。
+Codex 可在仓库根目录执行同一编辑。将 `$projectId` 设为实际工程 ID，`--at` 和 `--seconds` 的单位都是秒；仅需移动单条音轨时追加 `--track <音轨ID>`。
 
 ```powershell
 $doc = .\studio.cmd read $projectId | ConvertFrom-Json
 $gap = .\studio.cmd insert-gap $projectId --at 12.5 --seconds 2 --revision $doc.revision | ConvertFrom-Json
+# 仅在指定音轨插入空白（其余音轨保持原位）
+# $gap = .\studio.cmd insert-gap $projectId --at 12.5 --seconds 2 --track dialogue --revision $doc.revision | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw $gap.message }
 # 如需撤销本次插入
 .\studio.cmd undo $projectId --revision $gap.revision
@@ -267,7 +269,7 @@ if ($LASTEXITCODE -ne 0) { throw "提交失败，读取当前版本并比较受�
 | 引用本机素材 | `import-asset 文件路径`，来自 free-audio 的文件加 `--free-audio` 从相邻清单读取署名 |
 | 片段移动、分割 | `move 工程ID 片段ID --at 成片秒数 --revision 版本`，或 `split` 同参数 |
 | 整组平移 | edit 数组中使用 `{"type":"clips.move","ids":["片段A","片段B"],"delta":24000}` |
-| 所有音轨插入空白 | `insert-gap 工程ID --at 12.5 --seconds 0.25 --revision 版本`，等价操作为 `{"type":"insert-gap","at":600000,"duration":12000}` |
+| 插入空白（全轨或单轨） | `insert-gap 工程ID --at 12.5 --seconds 0.25 [--track 音轨ID] --revision 版本`，等价操作为 `{"type":"insert-gap","at":600000,"duration":12000}`（单轨时加 `"track":"音轨ID"`） |
 | 音轨管理 | `track-add 工程ID --role ambience --name 雨声 --revision 版本`；track-rename、track-move（从零计数的 --index）、track-delete 均接收音轨 ID |
 | 调整混音 | `gain` 支持 --db 绝对值、--delta 相对值；track 操作的 set 接受 muted、solo、gain、pan、name |
 | 保存与恢复 | `save 工程ID --out 新文件.json`，`open 文件路径`；每次编辑也会原子保存 |

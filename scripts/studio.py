@@ -221,7 +221,16 @@ def arguments():
             action.add_argument("clip", help="Clip ID to keep")
             action.add_argument("asset", help="Registered, equal-length replacement asset ID")
         if name == "insert-gap":
-            action.add_argument("--seconds", type=float, required=True, help="gap length in seconds on all tracks")
+            action.add_argument(
+                "--seconds",
+                type=float,
+                required=True,
+                help="gap length in seconds",
+            )
+            action.add_argument(
+                "--track",
+                help="optional track ID to shift only one track (default: all tracks)",
+            )
         if name == "gain":
             action.add_argument("track")
             change = action.add_mutually_exclusive_group(required=True)
@@ -365,11 +374,14 @@ def execute(args):
             raise ValueError("Position must be finite and non-negative")
         if not math.isfinite(args.seconds * RATE) or args.seconds <= 0:
             raise ValueError("Gap duration must be finite and positive")
-        ops = [{
+        gap_op = {
             "type": "insert-gap",
             "at": math.floor(args.at * RATE + 0.5),
             "duration": math.floor(args.seconds * RATE + 0.5),
-        }]
+        }
+        if args.track is not None:
+            gap_op["track"] = args.track
+        ops = [gap_op]
     elif cmd == "track-add":
         ops = [
             {"type": "track.add", "name": args.name, "role": args.role, "id": args.id}

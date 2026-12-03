@@ -48,6 +48,7 @@ type Props = {
   config: (s: Settings) => void;
   asset?: Asset;
   afterImport: (a: Asset) => void;
+  gapTrackId?: string | null;
 };
 
 export function Dialogs(p: Props) {
@@ -69,6 +70,17 @@ export function Dialogs(p: Props) {
   const [path, Path] = useState("");
   const [selectedTrack, T] = useState(
     p.clip?.track ?? p.doc.tracks[0]?.id ?? "",
+  );
+  const [gapScope, setGapScope] = useState<"all" | "track">(() =>
+    p.gapTrackId && p.doc.tracks.some((t) => t.id === p.gapTrackId)
+      ? "track"
+      : "all",
+  );
+  const [gapTargetTrack, setGapTargetTrack] = useState(
+    () =>
+      (p.gapTrackId && p.doc.tracks.some((t) => t.id === p.gapTrackId)
+        ? p.gapTrackId
+        : p.clip?.track ?? p.doc.tracks[0]?.id ?? ""),
   );
   const [clipDuck, setClipDuck] = useState(!!p.clip?.duck);
   const [target, A] = useState(p.asset?.id ?? "");
@@ -263,18 +275,86 @@ export function Dialogs(p: Props) {
               void wrap(async (rev) => {
                 if (!Number.isSafeInteger(gapSamples) || gapSamples < 1)
                   throw Error("请输入正秒数，取整后须至少为一个采样");
-                await p.edit(
-                  [{ type: "insert-gap", at: p.position, duration: gapSamples }],
-                  rev,
-                  { silent: true },
-                );
+                if (gapScope === "track" && !gapTargetTrack)
+                  throw Error("请选择目标音轨");
+                const op: Op =
+                  gapScope === "track"
+                    ? {
+                        type: "insert-gap",
+                        at: p.position,
+                        duration: gapSamples,
+                        track: gapTargetTrack,
+                      }
+                    : {
+                        type: "insert-gap",
+                        at: p.position,
+                        duration: gapSamples,
+                      };
+                await p.edit([op], rev, { silent: true });
                 p.close();
               });
             }}
           >
+            <div className="gap-scope">
+              <span className="gap-scope-label">作用范围</span>
+              <div
+                className="scope-switch"
+                role="radiogroup"
+                aria-label="插入空白作用范围"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={gapScope === "all"}
+                  className={gapScope === "all" ? "on" : ""}
+                  onClick={() => setGapScope("all")}
+                >
+                  全部音轨
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={gapScope === "track"}
+                  className={gapScope === "track" ? "on" : ""}
+                  disabled={!p.doc.tracks.length}
+                  onClick={() => setGapScope("track")}
+                >
+                  仅指定音轨
+                </button>
+              </div>
+            </div>
+            {gapScope === "track" && (
+              <label>
+                目标音轨
+                <select
+                  aria-label="插入空白目标音轨"
+                  value={gapTargetTrack}
+                  onChange={(e) => setGapTargetTrack(e.target.value)}
+                >
+                  {p.doc.tracks.map((t, i) => (
+                    <option key={t.id} value={t.id}>
+                      {String(i + 1).padStart(2, "0")} {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <p>
-              从播放头 <strong>{clock(p.position)}</strong>{" "}
-              起，所有音轨同步后移，包括静音和独奏轨。跨过播放头的片段将在此处分割。
+              {gapScope === "all" ? (
+                <>
+                  从播放头 <strong>{clock(p.position)}</strong>{" "}
+                  起，所有音轨同步后移，包括静音和独奏轨。跨过播放头的片段将在此处分割。
+                </>
+              ) : (
+                <>
+                  从播放头 <strong>{clock(p.position)}</strong> 起，仅「
+                  <strong>
+                    {p.doc.tracks.find((t) => t.id === gapTargetTrack)?.name ??
+                      "当前音轨"}
+                  </strong>
+                  」轨后移，其余音轨保持原位。跨过播放头的本轨片段将在此处分割。
+                </>
+              )}
             </p>
             <label>
               空白时长（秒）
